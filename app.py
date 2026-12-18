@@ -1534,7 +1534,7 @@ async def add_security_headers(request: Request, call_next):
 
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.getenv("APP_SECRET_KEY", "local-development-secret"),
+    secret_key=os.getenv("APP_SECRET_KEY") or secrets.token_urlsafe(32),
     same_site="lax",
     https_only=False,
 )
@@ -1542,7 +1542,7 @@ app.add_middleware(
 
 @app.on_event("startup")
 def initialize_storage():
-    if os.getenv("APP_SECRET_KEY") is None:
+    if not os.getenv("APP_SECRET_KEY"):
         raise RuntimeError("APP_SECRET_KEY muss gesetzt sein.")
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(engine)

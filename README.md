@@ -122,3 +122,30 @@ Stoppen: `docker compose down`. Das löscht Container, aber nicht die Daten-Volu
 2. Datenexport/Import und getesteter Backup-/Restore-Ablauf
 3. Anbieter-Kontaktdaten
 4. PostgreSQL-Migrationen und erweiterte Tests der Web-Routen
+
+## Entwicklung und Tests
+
+Die Tests verwenden eine In-Memory-SQLite-Datenbank und benötigen keine laufende PostgreSQL-Instanz. Für die OCR-Tests werden die Python-Abhängigkeiten sowie Tesseract mit den Sprachpaketen `deu` und `eng` benötigt.
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+APP_SECRET_KEY=test-only-secret python -m unittest discover -s tests -v
+```
+
+Unter Ubuntu installierst du die fehlenden Systempakete mit:
+
+```bash
+sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng
+```
+
+Der GitHub-Workflow in `.github/workflows/tests.yml` führt denselben Testlauf aus.
+
+## Mitwirken und Sicherheit
+
+Hinweise für Beiträge stehen in [CONTRIBUTING.md](CONTRIBUTING.md). Sicherheitslücken bitte vertraulich über [SECURITY.md](SECURITY.md) melden und keine sensiblen Daten in Issues oder Pull Requests veröffentlichen.
+
+## Lizenz
+
+Dieses Projekt wird unter der [GNU General Public License Version 3](LICENSE) veröffentlicht.
