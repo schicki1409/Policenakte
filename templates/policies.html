@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Policen · Versicherungen{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Verträge</p><h1>Alle Policen</h1></div>
+  <a class="button" href="/policies/new">+ Police hinzufügen</a>
+</div>
+<section class="panel">
+  {% if policies %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Police</th><th>Versicherer</th><th>Dein Beitrag</th><th>Vertragsende</th></tr></thead>
+      <tbody>{% for policy in policies %}
+        <tr>
+          <td><a href="/policies/{{ policy.id }}">{{ policy.name }}</a><small class="subline">{{ policy.category or "–" }}</small></td>
+          <td><span class="provider-name"><span class="provider-icon" aria-hidden="true"><span>🛡</span>{% if policy.provider_domain %}<img src="https://{{ policy.provider_domain }}/favicon.ico" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</span>{{ policy.provider }}</span></td>
+          <td>{{ cost_shares[policy.id].premium_amount|eur if cost_shares[policy.id].premium_amount is not none else "–" }}<small class="subline">{{ {"monthly":"monatlich","quarterly":"vierteljährlich","semiannual":"halbjährlich","annual":"jährlich","once":"einmalig"}.get(policy.premium_frequency, "") }}</small>{% if cost_shares[policy.id].percentage < 100 %}<small class="subline">Dein Anteil: {{ cost_shares[policy.id].percentage }} %</small>{% endif %}</td>
+          <td>{{ policy.end_date|date_de }}</td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  {% else %}<p class="empty-state">Noch keine Policen erfasst.</p>{% endif %}
+</section>
+{% endblock %}

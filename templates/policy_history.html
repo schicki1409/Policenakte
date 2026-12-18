@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Änderungsverlauf · {{ policy.name }}{% endblock %}
+{% block workspace_back %}<a class="button button-muted" href="/policies/{{ policy.id }}">Zurück zur Police</a>{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Änderungsverlauf</p><h1>{{ policy.name }}</h1><p class="muted">Änderungen und Dokumentaktionen dieser gemeinsam verwalteten Police.</p></div>
+</div>
+<section class="panel">
+  {% include "_change_table.html" %}
+</section>
+{% endblock %}

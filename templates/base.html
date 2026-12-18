@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="de" data-theme="{{ request.session.get('user_theme', 'light') }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Capitol Versicherungsmanager{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" type="image/png" href="/static/capitol-logo.png">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Capitol Versicherungsmanager">
+      <img src="/static/capitol-logo.png" alt="" class="brand-logo">
+      <span>Capitol Versicherungsmanager</span>
+    </a>
+    {% if request.session.get("user_id") %}
+      <div class="topbar-actions">
+        <form class="nav-logout" method="post" action="/logout">
+          <input type="hidden" name="csrf" value="{{ csrf_token }}">
+          <button type="submit" class="button button-muted nav-logout-button">Abmelden</button>
+        </form>
+        <nav aria-label="Hauptnavigation">
+          {% if request.session.get("user_role") == "admin" %}
+            <a href="/admin">Benutzerverwaltung</a>
+            <a href="/settings">Profil & Passwort</a>
+          {% else %}
+            <a href="/">Dashboard</a>
+            <a href="/policies">Policen</a>
+            <a href="/family">Familie</a>
+            <a href="/costs">Kosten</a>
+            <a href="/history">Änderungen</a>
+            <a href="/calendar">Beitragskalender</a>
+            <a href="/settings">Profil & Einstellungen</a>
+          {% endif %}
+          <span class="nav-user-name">{{ request.session.get("user_name") or request.session.get("user_email", "") }}</span>
+        </nav>
+      </div>
+    {% else %}
+      <nav aria-label="Hauptnavigation">
+        <a href="/login">Anmelden</a>
+        <a href="/register">Registrieren</a>
+      </nav>
+    {% endif %}
+  </header>
+  <main class="container">
+    <div class="workspace-back">{% block workspace_back %}{% endblock %}</div>
+    {% if request.query_params.get("error") %}
+      <p class="notice notice-error">{{ request.query_params.get("error") }}</p>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer>{{ app_release_status }} · v{{ app_version }} · Lokale private Übersicht · Keine Verbindung zu Versicherungsportalen</footer>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Registrierung erfolgreich · Capitol Versicherungsmanager{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Fast geschafft!</p><h1>Registrierung erfolgreich</h1></div>
+</div>
+<section class="panel">
+  <p class="notice notice-success">
+    Wir haben eine E-Mail an <strong>{{ email }}</strong> gesendet.
+  </p>
+  <p>Bitte klicke auf den Bestätigungslink in der E-Mail, um dein Konto zu aktivieren.</p>
+  <p class="muted">Der Link ist 24 Stunden gültig.</p>
+  <div class="form-actions" style="justify-content: flex-start; margin-top: 24px;">
+    <a href="/login" class="button">Zum Login</a>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Änderungsverlauf · Versicherungen{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Aktivität</p><h1>Änderungsverlauf</h1><p class="muted">Die letzten 100 Änderungen an eigenen oder aktuell freigegebenen Policen sowie deine eigenen protokollierten Aktionen.</p></div>
+</div>
+<section class="panel">
+  {% include "_change_table.html" %}
+</section>
+{% endblock %}

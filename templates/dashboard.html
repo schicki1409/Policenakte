@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Übersicht · Versicherungen{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Persönliche Übersicht</p><h1>Meine Versicherungen</h1></div>
+  <a class="button" href="/policies/new">+ Police hinzufügen</a>
+</div>
+<section class="summary-grid" aria-label="Zusammenfassung">
+  <article class="summary-card"><span>Policen</span><strong>{{ policies|length }}</strong></article>
+  <article class="summary-card"><span>Dein Anteil an wiederkehrenden Beiträgen / Jahr</span><strong>{{ annual_total|eur }}</strong></article>
+</section>
+<section class="panel">
+  <div class="section-heading"><div><p class="eyebrow">Fristen</p><h2>Kündigung im Blick behalten</h2></div></div>
+  {% if reminders %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Police</th><th>Versicherer</th><th>Kündigen bis</th><th>Vertragsende</th></tr></thead>
+        <tbody>
+        {% for policy, due_date in reminders %}
+          <tr>
+            <td><a href="/policies/{{ policy.id }}">{{ policy.name }}</a></td>
+            <td><span class="provider-name"><span class="provider-icon" aria-hidden="true"><span>🛡</span>{% if policy.provider_domain %}<img src="https://{{ policy.provider_domain }}/favicon.ico" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</span>{{ policy.provider }}</span></td>
+            <td><span class="date-pill">{{ due_date|date_de }}</span></td>
+            <td>{{ policy.end_date|date_de }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty-state">Aktuell sind keine Kündigungsfristen innerhalb der nächsten 90 Tage eingetragen.</p>
+  {% endif %}
+</section>
+<section class="panel">
+  <div class="section-heading"><div><p class="eyebrow">Bestand</p><h2>Versicherungen</h2></div><a href="/policies">Alle anzeigen →</a></div>
+  {% if policies %}
+    <div class="policy-grid">
+      {% for policy in policies[:6] %}
+        <a class="policy-card" href="/policies/{{ policy.id }}">
+          <span class="tag">{{ policy.category or "Versicherung" }}</span>
+          <h3>{{ policy.name }}</h3>
+          <p class="provider-name"><span class="provider-icon" aria-hidden="true"><span>🛡</span>{% if policy.provider_domain %}<img src="https://{{ policy.provider_domain }}/favicon.ico" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</span>{{ policy.provider }}</p>
+          <strong>{{ cost_shares[policy.id].premium_amount|eur if cost_shares[policy.id].premium_amount is not none else "Beitrag offen" }}</strong>
+          <small>{{ {"monthly":"monatlich","quarterly":"vierteljährlich","semiannual":"halbjährlich","annual":"jährlich","once":"einmalig"}.get(policy.premium_frequency, "") }}</small>
+          {% if cost_shares[policy.id].percentage < 100 %}<small>Dein Anteil: {{ cost_shares[policy.id].percentage }} %</small>{% endif %}
+        </a>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="empty-state">Noch keine Policen vorhanden. Füge die erste Versicherung hinzu.</p>
+  {% endif %}
+</section>
+{% endblock %}

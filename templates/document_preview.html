@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Dokumentenvorschau · Meine Versicherungen{% endblock %}
+{% block workspace_back %}<a class="button button-muted" href="/policies/{{ policy_id }}">Zurück zum Vertrag</a>{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">Interne Dokumentenvorschau</p>
+    <h1>{{ title }}</h1>
+    <p class="muted">{{ original_name }}{% if document_date %} · {{ document_date|date_de }}{% endif %}</p>
+  </div>
+</div>
+{% if summary %}
+  <section class="panel">
+    <h2>Lokale OCR-Zusammenfassung</h2>
+    <p>{{ summary }}</p>
+    <p class="form-hint">Automatisch aus erkannten Textstellen erstellt. Bitte wichtige Angaben im Originaldokument prüfen.</p>
+  </section>
+{% endif %}
+<section class="panel preview-panel">
+  {% if mime_type == "application/pdf" %}
+    <iframe class="pdf-preview" src="{{ file_url }}#toolbar=0&navpanes=0" title="Vorschau: {{ original_name }}"></iframe>
+  {% else %}
+    <img class="image-preview" src="{{ file_url }}" alt="Vorschau: {{ original_name }}">
+  {% endif %}
+</section>
+{% endblock %}

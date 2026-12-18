@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Registrieren · Capitol Versicherungsmanager{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Neues Konto</p><h1>Registrieren</h1></div>
+</div>
+<section class="panel form-panel">
+  <form method="post" action="/register">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <div class="form-grid">
+      <label class="full-width">
+        Vor- und Nachname
+        <input type="text" name="full_name" required maxlength="120" autocomplete="name" placeholder="Dein Klarname">
+      </label>
+      <label class="full-width">
+        E-Mail-Adresse
+        <input type="email" name="email" required autocomplete="email" placeholder="deine@email.de">
+      </label>
+      <label>
+        Passwort
+        <input type="password" name="password" required minlength="8" autocomplete="new-password" placeholder="Mind. 8 Zeichen">
+      </label>
+      <label>
+        Passwort bestätigen
+        <input type="password" name="password_confirm" required minlength="8" autocomplete="new-password" placeholder="Passwort wiederholen">
+      </label>
+    </div>
+    <p class="form-hint">
+      Nach der Registrierung erhältst du eine E-Mail zur Bestätigung deiner Adresse.
+    </p>
+    <div class="form-actions">
+      <button type="submit" class="button">Konto erstellen</button>
+    </div>
+  </form>
+  <p class="form-hint" style="text-align: center; margin-top: 20px;">
+    Bereits registriert? <a href="/login">Jetzt anmelden</a>
+  </p>
+</section>
+{% endblock %}

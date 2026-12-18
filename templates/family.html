@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Familienübersicht · Versicherungen{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Gemeinsam verwaltete Policen</p><h1>Familienübersicht</h1><p class="muted">Angezeigt werden nur Policen, die dir gehören oder für die du eine Freigabe hast.</p></div>
+</div>
+<div class="summary-grid">
+  <article class="summary-card"><span>Zugängliche Policen</span><strong>{{ policies|length }}</strong></article>
+  <article class="summary-card"><span>Jährliche Beiträge der sichtbaren Policen</span><strong>{{ annual_total|eur }}</strong></article>
+</div>
+<section class="panel">
+  <div class="section-heading"><h2>Jahreskosten nach Person</h2></div>
+  {% if person_totals %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Person</th><th>Policen</th><th>Jährlicher Anteil</th></tr></thead>
+        <tbody>
+          {% for person in person_totals %}
+            <tr>
+              <td><strong>{{ person.display_name }}</strong>{% if person.email %}<span class="subline">{{ person.email }}</span>{% endif %}</td>
+              <td>{{ person.policy_count }}</td>
+              <td>{{ person.annual_amount|eur }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty-state">Es sind noch keine Policen vorhanden oder mit dir geteilt.</p>
+  {% endif %}
+</section>
+<section class="panel">
+  <div class="section-heading"><h2>Policen und Kostenaufteilung</h2></div>
+  {% if policies %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Police</th><th>Eigentümer</th><th>Jährliche Gesamtkosten</th><th>Kostenanteile</th></tr></thead>
+        <tbody>
+          {% for policy in policies %}
+            <tr>
+              <td><a href="/policies/{{ policy.id }}"><strong>{{ policy.name }}</strong></a><span class="subline">{{ policy.provider }} · {{ policy.category or "Nicht kategorisiert" }}</span></td>
+              <td>{{ policy.owner.full_name or policy.owner.username or policy.owner.email }}</td>
+              <td>{{ policy|annual_cost|eur }}</td>
+              <td>
+                {% for person in participants_by_policy.get(policy.id, []) %}
+                  <span class="subline">{{ person.display_name }} · {{ person.percentage }} % ({{ person.annual_amount|eur }})</span>
+                {% endfor %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty-state">Teile eine Police mit einem verifizierten Benutzerkonto, um sie hier gemeinsam zu verwalten.</p>
+  {% endif %}
+</section>
+{% endblock %}

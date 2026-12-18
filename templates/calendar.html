@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Beitragskalender · Versicherungen{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Zahlungstermine</p><h1>Beitragskalender</h1><p class="muted">Fälligkeiten werden aus Vertragsbeginn und Zahlungsrhythmus berechnet.</p></div>
+  <div class="month-navigation">
+    <a class="button button-muted" href="/calendar?month={{ prev_month }}" aria-label="Vorheriger Monat">←</a>
+    <strong>{{ month_title }}</strong>
+    <a class="button button-muted" href="/calendar?month={{ next_month }}" aria-label="Nächster Monat">→</a>
+  </div>
+</div>
+{% if missing_start_date %}
+  <div class="notice notice-info">
+    Für diese Policen fehlt der Vertragsbeginn; deshalb erscheinen sie nicht im Kalender:
+    {% for policy in missing_start_date %}<a href="/policies/{{ policy.id }}/edit">{{ policy.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}.
+  </div>
+{% endif %}
+<div class="calendar-layout">
+  <section class="panel calendar-panel">
+    <div class="table-wrap">
+      <table class="calendar-grid">
+        <thead><tr>{% for weekday in weekday_names %}<th>{{ weekday }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for week in month_grid %}
+          <tr>{% for day in week %}
+            <td class="{% if day.month != selected_month.month %}outside-month{% endif %}">
+              <span class="calendar-day-number">{{ day.day }}</span>
+              {% for policy in events_by_day.get(day, []) %}
+                <a class="calendar-event" href="/policies/{{ policy.id }}">
+                  <strong>{{ cost_shares[policy.id].premium_amount|eur if cost_shares[policy.id].premium_amount is not none else "–" }}</strong>
+                  <span>{{ policy.name }}</span>
+                  {% if cost_shares[policy.id].percentage < 100 %}<small>{{ cost_shares[policy.id].percentage }} % Anteil</small>{% endif %}
+                </a>
+              {% endfor %}
+            </td>
+          {% endfor %}</tr>
+        {% endfor %}</tbody>
+      </table>
+    </div>
+  </section>
+  <aside class="panel upcoming-panel">
+    <p class="eyebrow">Demnächst</p>
+    <h2>Nächste 5 Beiträge</h2>
+    {% if upcoming_payments %}
+      <ol class="upcoming-list">
+        {% for due_date, policy in upcoming_payments %}
+          <li>
+            <span class="date-pill">{{ due_date|date_de }}</span>
+            <a href="/policies/{{ policy.id }}">{{ policy.name }}</a>
+            <strong>{{ cost_shares[policy.id].premium_amount|eur if cost_shares[policy.id].premium_amount is not none else "–" }}</strong>
+            <small>{{ {"monthly":"monatlich","quarterly":"vierteljährlich","semiannual":"halbjährlich","annual":"jährlich","once":"einmalig"}.get(policy.premium_frequency, "") }}</small>
+            {% if cost_shares[policy.id].percentage < 100 %}<small>{{ cost_shares[policy.id].percentage }} % Anteil</small>{% endif %}
+          </li>
+        {% endfor %}
+      </ol>
+    {% else %}
+      <p class="empty-state">Keine künftigen Beiträge ermittelt. Prüfe Vertragsbeginn und Beitrag deiner Policen.</p>
+    {% endif %}
+  </aside>
+</div>
+<p class="form-hint">Der Vertragsbeginn gilt als erster Zahlungstermin; danach wird der hinterlegte Rhythmus fortgeschrieben. Einmalige Beiträge erscheinen am Vertragsbeginn. Bitte vertragliche Fälligkeit prüfen.</p>
+{% endblock %}

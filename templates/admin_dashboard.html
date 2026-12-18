@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Administration · Capitol Versicherungsmanager{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Systemverwaltung</p><h1>Administration</h1><p class="muted">Administratorkonten verwalten nur das System und die Benutzerkonten, nicht die Versicherungsfunktionen.</p></div>
+</div>
+<div class="summary-grid">
+  <article class="summary-card"><span>Benutzerkonten</span><strong>{{ user_count }}</strong></article>
+  <article class="summary-card"><span>Aktive Konten</span><strong>{{ active_user_count }}</strong></article>
+  <article class="summary-card"><span>Noch nicht bestätigte E-Mails</span><strong>{{ unverified_user_count }}</strong></article>
+  <article class="summary-card"><span>Administratoren</span><strong>{{ admin_count }}</strong></article>
+  <article class="summary-card"><span>Policen im System</span><strong>{{ policy_count }}</strong></article>
+  <article class="summary-card"><span>Dokumente im System</span><strong>{{ document_count }}</strong></article>
+</div>
+<section class="panel">
+  <div class="section-heading"><h2>Benutzerkonten</h2><a class="button" href="/admin/users">Benutzer verwalten</a></div>
+  <p class="muted">Konten können angelegt, deaktiviert, auf eine Rolle gesetzt oder mit einem temporären Passwort zurückgesetzt werden. Deaktivieren statt Löschen erhält zugehörige Policen und Dokumente.</p>
+</section>
+<section class="panel">
+  <div class="section-heading"><h2>Letzte Administrator-Aktionen</h2></div>
+  {% if recent_actions %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Zeitpunkt</th><th>Administrator</th><th>Aktion</th><th>Betroffenes Konto</th><th>Details</th></tr></thead>
+        <tbody>
+          {% for action in recent_actions %}
+            <tr>
+              <td>{{ action.created_at.strftime("%d.%m.%Y %H:%M") }}</td>
+              <td>{{ action.actor_name }}</td>
+              <td>{{ action.action }}</td>
+              <td>{{ action.target_name }}{% if action.target_username %}<span class="subline">{{ action.target_username }}</span>{% endif %}</td>
+              <td>{% for label, value in action.details.items() %}<span class="subline"><strong>{{ label }}:</strong> {{ value }}</span>{% else %}–{% endfor %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty-state">Noch keine Administrator-Aktionen protokolliert.</p>
+  {% endif %}
+  <p class="form-hint">Passwörter und Passwort-Hashes werden niemals im Änderungsprotokoll gespeichert.</p>
+</section>
+{% endblock %}

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Kostenübersicht · Versicherungen{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Wiederkehrende Beiträge</p><h1>Kostenübersicht</h1><p class="muted">Die Beträge berücksichtigen deinen persönlichen Anteil an eigenen und freigegebenen Policen. Einmalige Beiträge sind nicht in den Jahreswerten enthalten.</p></div>
+</div>
+<div class="summary-grid">
+  <article class="summary-card"><span>Deine jährlichen Kosten</span><strong>{{ annual_total|eur }}</strong></article>
+  <article class="summary-card"><span>Berücksichtigte Policen</span><strong>{{ policies|length }}</strong></article>
+</div>
+<div class="two-column cost-columns">
+  <section class="panel">
+    <div class="section-heading"><h2>Nach Versicherungsart</h2></div>
+    {% if category_groups %}
+      <div class="table-wrap"><table>
+        <thead><tr><th>Versicherungsart</th><th>Policen</th><th>Dein Jahresanteil</th></tr></thead>
+        <tbody>{% for group in category_groups %}
+          <tr><td>{{ group.label }}</td><td>{{ group.policy_count }}</td><td>{{ group.annual_amount|eur }}</td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+    {% else %}<p class="empty-state">Noch keine Kosten vorhanden.</p>{% endif %}
+  </section>
+  <section class="panel">
+    <div class="section-heading"><h2>Nach Versicherer</h2></div>
+    {% if provider_groups %}
+      <div class="table-wrap"><table>
+        <thead><tr><th>Versicherer</th><th>Policen</th><th>Dein Jahresanteil</th></tr></thead>
+        <tbody>{% for group in provider_groups %}
+          <tr><td>{{ group.label }}</td><td>{{ group.policy_count }}</td><td>{{ group.annual_amount|eur }}</td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+    {% else %}<p class="empty-state">Noch keine Kosten vorhanden.</p>{% endif %}
+  </section>
+</div>
+<section class="panel">
+  <div class="section-heading"><h2>Dein Jahresanteil je Police</h2></div>
+  {% if policies %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Police</th><th>Versicherer</th><th>Dein Anteil</th><th>Jährlich</th></tr></thead>
+      <tbody>{% for policy in policies %}
+        <tr>
+          <td><a href="/policies/{{ policy.id }}">{{ policy.name }}</a></td>
+          <td>{{ policy.provider }}</td>
+          <td>{{ cost_shares[policy.id].percentage }} %</td>
+          <td>{{ cost_shares[policy.id].annual_amount|eur }}</td>
+        </tr>
+      {% endfor %}</tbody>
+    </table></div>
+  {% else %}<p class="empty-state">Noch keine Policen vorhanden.</p>{% endif %}
+</section>
+{% endblock %}

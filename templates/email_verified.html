@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}E-Mail bestätigt · Capitol Versicherungsmanager{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Erfolgreich!</p><h1>E-Mail-Adresse bestätigt</h1></div>
+</div>
+<section class="panel">
+  <p class="notice notice-info">
+    Deine E-Mail-Adresse <strong>{{ email }}</strong> wurde erfolgreich bestätigt.
+  </p>
+  <p>Du kannst dich jetzt mit deinem Konto anmelden.</p>
+  <div class="form-actions" style="justify-content: flex-start; margin-top: 24px;">
+    <a href="/login" class="button">Jetzt anmelden</a>
+  </div>
+</section>
+{% endblock %}
