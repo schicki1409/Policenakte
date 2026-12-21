@@ -3,17 +3,21 @@ from __future__ import annotations
 import calendar
 import hmac
 import ipaddress
+import json
 import os
 import re
 import secrets
 import smtplib
+import tempfile
+import unicodedata
+import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from pathlib import Path
-from typing import NamedTuple
+from typing import Annotated, NamedTuple
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -63,6 +67,7 @@ UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "data/uploads"))
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_OCR_PAGES = 20
 MAX_OCR_PIXELS = 40_000_000
+PAYMENT_REMINDER_DAYS = 7
 ALLOWED_DOCUMENTS = {
     ".pdf": (b"%PDF-", "application/pdf"),
     ".png": (b"\x89PNG\r\n\x1a\n", "image/png"),
@@ -269,6 +274,12 @@ class Policy(Base):
     notes: Mapped[str] = mapped_column(String(4000), default="")
     holder_id: Mapped[int | None] = mapped_column(ForeignKey("family_members.id", ondelete="SET NULL"))
     responsible_id: Mapped[int | None] = mapped_column(ForeignKey("family_members.id", ondelete="SET NULL"))
+    reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("FALSE"),
+    )
+    last_reminder_payment_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     document_name: Mapped[str | None] = mapped_column(String(255))
     document_original_name: Mapped[str | None] = mapped_column(String(255))
 
@@ -331,6 +342,11 @@ class PolicyAccess(Base):
     policy_id: Mapped[int] = mapped_column(ForeignKey("policies.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     percentage: Mapped[Decimal] = mapped_column(Numeric(5, 2))
+    read_only: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("FALSE"),
+    )
     user: Mapped[User] = relationship()
 
 
@@ -346,6 +362,28 @@ class PolicyChange(Base):
     action: Mapped[str] = mapped_column(String(80))
     changes: Mapped[dict[str, object]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+
+class PaymentReminder(Base):
+    __tablename__ = "payment_reminders"
+    __table_args__ = (
+        UniqueConstraint(
+            "policy_id",
+            "payment_date",
+            name="uq_payment_reminder_policy_date",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    policy_id: Mapped[int] = mapped_column(
+        ForeignKey("policies.id", ondelete="CASCADE"),
+        index=True,
+    )
+    payment_date: Mapped[date] = mapped_column(Date)
+    sent_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
     )
@@ -490,8 +528,8 @@ def find_verified_user_by_identifier(db: Session, identifier: str) -> User | Non
     )
 
 
-def send_email(to_email: str, subject: str, body: str) -> None:
-    """Send an email via SMTP."""
+def send_email(to_email: str, subject: str, body: str) -> bool:
+    """Send an email via SMTP and report whether it was accepted."""
     msg = MIMEMultipart()
     msg["From"] = SMTP_FROM
     msg["To"] = to_email
@@ -504,15 +542,18 @@ def send_email(to_email: str, subject: str, body: str) -> None:
             server.starttls()
         else:
             server = smtplib.SMTP(SMTP_HOST, SMTP_PORT)
-        
         if SMTP_USER and SMTP_PASSWORD:
             server.login(SMTP_USER, SMTP_PASSWORD)
-        
         server.send_message(msg)
-        server.quit()
     except Exception as e:
         # Log error but don't fail the request
         print(f"Failed to send email to {to_email}: {e}")
+        return False
+    try:
+        server.quit()
+    except Exception:
+        pass
+    return True
 
 
 def send_verification_email(user: User) -> None:
@@ -520,10 +561,10 @@ def send_verification_email(user: User) -> None:
     if user.email is None:
         raise RuntimeError("Für die E-Mail-Verifizierung ist eine E-Mail-Adresse erforderlich.")
     verify_url = f"{APP_BASE_URL}/verify-email?token={user.verification_token}"
-    subject = "E-Mail-Adresse bestätigen - Capitol Versicherungsmanager"
+    subject = "E-Mail-Adresse bestätigen - Policenakte"
     body = f"""Hallo,
 
-vielen Dank für deine Registrierung beim Capitol Versicherungsmanager!
+vielen Dank für deine Registrierung bei Policenakte!
 
 Bitte bestätige deine E-Mail-Adresse durch Klick auf folgenden Link:
 {verify_url}
@@ -533,7 +574,7 @@ Dieser Link ist gültig für 24 Stunden.
 Falls du dich nicht registriert hast, kannst du diese E-Mail ignorieren.
 
 Viele Grüße
-Dein Capitol-Versicherungsmanager-Team
+Das Policenakte-Team
 """
     send_email(user.email, subject, body)
 
@@ -543,7 +584,7 @@ def send_password_reset_email(user: User) -> None:
     if user.email is None:
         raise RuntimeError("Für den E-Mail-Passwort-Reset ist eine E-Mail-Adresse erforderlich.")
     reset_url = f"{APP_BASE_URL}/reset-password?token={user.reset_token}"
-    subject = "Passwort zurücksetzen - Capitol Versicherungsmanager"
+    subject = "Passwort zurücksetzen - Policenakte"
     body = f"""Hallo,
 
 du hast eine Passwort-Zurücksetzung angefordert.
@@ -556,9 +597,30 @@ Dieser Link ist gültig für 1 Stunde.
 Falls du keine Passwort-Zurücksetzung angefordert hast, kannst du diese E-Mail ignorieren.
 
 Viele Grüße
-Dein Capitol-Versicherungsmanager-Team
+Das Policenakte-Team
 """
     send_email(user.email, subject, body)
+
+
+def send_payment_reminder(user: User, policy: Policy, payment_date: date) -> bool:
+    if user.email is None:
+        return False
+    subject = f"Erinnerung an Abbuchung: {policy.name}"
+    body = f"""Hallo {user_display_name(user)},
+
+die nächste voraussichtliche Abbuchung für „{policy.name}“ ({policy.provider}) ist am {payment_date.strftime('%d.%m.%Y')}.
+
+Beitrag: {euro(policy.premium_amount)}
+Rhythmus: {FREQUENCIES.get(policy.premium_frequency, policy.premium_frequency)}
+
+Police öffnen: {APP_BASE_URL}/policies/{policy.id}
+
+Bitte prüfe den tatsächlichen Abbuchungstermin anhand deines Vertrags.
+
+Viele Grüße
+Das Policenakte-Team
+"""
+    return send_email(user.email, subject, body)
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
@@ -692,6 +754,68 @@ def next_payment_dates(policy: Policy, from_date: date, count: int) -> list[date
     return dates
 
 
+def send_due_payment_reminders(db: Session, today: date | None = None) -> int:
+    today = today or date.today()
+    sent_count = 0
+    policy_ids = list(
+        db.scalars(
+            select(Policy.id)
+            .where(Policy.reminders_enabled.is_(True))
+            .order_by(Policy.id)
+        )
+    )
+    for policy_id in policy_ids:
+        policy = db.scalar(
+            select(Policy).where(Policy.id == policy_id).with_for_update()
+        )
+        if policy is None or not policy.reminders_enabled:
+            db.rollback()
+            continue
+        owner = db.get(User, policy.owner_id)
+        if owner is None or not owner.is_active or not owner.is_verified or not owner.email:
+            db.rollback()
+            continue
+        upcoming_dates = next_payment_dates(policy, today, 1)
+        if not upcoming_dates:
+            db.rollback()
+            continue
+        payment_date = upcoming_dates[0]
+        if (
+            payment_date > today + timedelta(days=PAYMENT_REMINDER_DAYS)
+            or policy.last_reminder_payment_date == payment_date
+        ):
+            db.rollback()
+            continue
+        existing_reminder = db.scalar(
+            select(PaymentReminder).where(
+                PaymentReminder.policy_id == policy.id,
+                PaymentReminder.payment_date == payment_date,
+            )
+        )
+        if existing_reminder is not None:
+            db.rollback()
+            continue
+        try:
+            email_sent = send_payment_reminder(owner, policy, payment_date)
+        except Exception as error:
+            db.rollback()
+            print(f"Failed to prepare payment reminder for policy {policy.id}: {error}")
+            continue
+        if not email_sent:
+            db.rollback()
+            continue
+        db.add(
+            PaymentReminder(
+                policy_id=policy.id,
+                payment_date=payment_date,
+            )
+        )
+        policy.last_reminder_payment_date = payment_date
+        db.commit()
+        sent_count += 1
+    return sent_count
+
+
 def document_mime_type(filename: str) -> str:
     file_type = ALLOWED_DOCUMENTS.get(Path(filename).suffix.lower())
     if file_type is None:
@@ -704,6 +828,126 @@ def document_path(filename: str) -> Path:
     if path.parent != UPLOAD_DIR or not path.is_file():
         raise HTTPException(status_code=404, detail="Dokumentdatei nicht gefunden.")
     return path
+
+
+def export_slug(value: str, fallback: str, max_length: int) -> str:
+    normalized = unicodedata.normalize("NFKD", value.replace("ß", "ss"))
+    ascii_value = normalized.encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", ascii_value).strip("._-")
+    return slug[:max_length].strip("._-") or fallback
+
+
+def export_document_filename(document: PolicyDocument) -> str:
+    suffix = Path(document.document_name).suffix.lower()
+    if suffix not in ALLOWED_DOCUMENTS:
+        suffix = Path(document.original_name).suffix.lower()
+    if suffix not in ALLOWED_DOCUMENTS:
+        suffix = ""
+    return (
+        f"{document.document_date.isoformat()}_"
+        f"{export_slug(document.document_type, 'Dokument', 60)}_"
+        f"{export_slug(Path(document.original_name).stem, 'Dokument', 100)}{suffix}"
+    )
+
+
+def unique_export_filename(document: PolicyDocument, used_name_keys: set[str]) -> str:
+    filename = export_document_filename(document)
+    if filename.casefold() not in used_name_keys:
+        return filename
+    path = Path(filename)
+    base = f"{path.stem}_{document.id}"
+    candidate = f"{base}{path.suffix}"
+    counter = 2
+    while candidate.casefold() in used_name_keys:
+        candidate = f"{base}_{counter}{path.suffix}"
+        counter += 1
+    return candidate
+
+
+def policy_export_payload(
+    policy: Policy,
+    documents: list[PolicyDocument],
+    accesses: list[PolicyAccess],
+    family_shares: list[PolicyShare],
+    changes: list[PolicyChange],
+    document_names: dict[int, str],
+    legacy_name: str | None,
+) -> dict[str, object]:
+    return {
+        "policy": {
+            "id": policy.id,
+            "owner_id": policy.owner_id,
+            "name": policy.name,
+            "provider": policy.provider,
+            "provider_domain": policy.provider_domain,
+            "policy_number": policy.policy_number,
+            "category": policy.category,
+            "premium_amount": policy.premium_amount,
+            "premium_frequency": policy.premium_frequency,
+            "start_date": policy.start_date,
+            "end_date": policy.end_date,
+            "cancellation_notice_days": policy.cancellation_notice_days,
+            "notes": policy.notes,
+            "holder_id": policy.holder_id,
+            "responsible_id": policy.responsible_id,
+            "reminders_enabled": policy.reminders_enabled,
+            "last_reminder_payment_date": policy.last_reminder_payment_date,
+        },
+        "documents": [
+            {
+                "id": document.id,
+                "date": document.document_date,
+                "type": document.document_type,
+                "original_name": document.original_name,
+                "summary": document.summary,
+                "confirmed": document.ocr_confirmed,
+                "uploaded_at": document.uploaded_at,
+                "file": f"documents/{document_names[document.id]}",
+            }
+            for document in documents
+        ],
+        "accesses": [
+            {
+                "user_id": access.user_id,
+                "percentage": access.percentage,
+                "read_only": access.read_only,
+            }
+            for access in accesses
+        ],
+        "family_shares": [
+            {"member_id": share.member_id, "percentage": share.percentage}
+            for share in family_shares
+        ],
+        "history": [
+            {
+                "action": change.action,
+                "actor_name": change.actor_name,
+                "changes": change.changes,
+                "created_at": change.created_at,
+            }
+            for change in changes
+        ],
+        "legacy_document": (
+            {
+                "original_name": policy.document_original_name,
+                "file": f"legacy/{legacy_name}",
+            }
+            if legacy_name is not None
+            else None
+        ),
+    }
+
+
+class TemporaryFileResponse(FileResponse):
+    async def __call__(self, scope, receive, send):
+        scope = dict(scope)
+        extensions = dict(scope.get("extensions", {}))
+        extensions.pop("http.response.pathsend", None)
+        scope["extensions"] = extensions
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            Path(self.path).unlink(missing_ok=True)
 
 
 def validate_category(category: str, legacy_category: str | None = None) -> str:
@@ -1121,20 +1365,51 @@ async def analyze_stored_document(stored_name: str) -> DocumentAnalysis:
         ) from error
 
 
-def get_policy(db: Session, policy_id: int, owner_id: int) -> Policy:
-    policy = db.scalar(
-        select(Policy).where(
-            Policy.id == policy_id,
-            or_(
-                Policy.owner_id == owner_id,
-                Policy.id.in_(
-                    select(PolicyAccess.policy_id).where(PolicyAccess.user_id == owner_id)
-                ),
-            ),
+def get_policy_access(db: Session, policy_id: int, user_id: int) -> PolicyAccess | None:
+    return db.scalar(
+        select(PolicyAccess).where(
+            PolicyAccess.policy_id == policy_id,
+            PolicyAccess.user_id == user_id,
         )
     )
+
+
+def can_edit_policy(
+    db: Session,
+    policy: Policy,
+    user_id: int,
+    *,
+    for_update: bool = False,
+) -> bool:
+    if policy.owner_id == user_id:
+        return True
+    statement = select(PolicyAccess).where(
+        PolicyAccess.policy_id == policy.id,
+        PolicyAccess.user_id == user_id,
+    )
+    if for_update:
+        statement = statement.with_for_update()
+    access = db.scalar(statement)
+    return access is not None and not access.read_only
+
+
+def get_policy(db: Session, policy_id: int, owner_id: int, *, write: bool = False) -> Policy:
+    statement = select(Policy).where(
+        Policy.id == policy_id,
+        or_(
+            Policy.owner_id == owner_id,
+            Policy.id.in_(
+                select(PolicyAccess.policy_id).where(PolicyAccess.user_id == owner_id)
+            ),
+        ),
+    )
+    if write:
+        statement = statement.with_for_update()
+    policy = db.scalar(statement)
     if policy is None:
         raise HTTPException(status_code=404, detail="Police nicht gefunden.")
+    if write and not can_edit_policy(db, policy, owner_id, for_update=True):
+        raise HTTPException(status_code=403, detail="Du hast für diese Police nur Leserechte.")
     return policy
 
 
@@ -1488,7 +1763,7 @@ def group_documents_by_document_date(
     ]
 
 
-app = FastAPI(title="Capitol Versicherungsmanager", version=APP_VERSION)
+app = FastAPI(title="Policenakte", version=APP_VERSION)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 templates.env.globals.update(
@@ -1611,6 +1886,21 @@ def initialize_storage():
             text(
                 "ALTER TABLE policy_documents ADD COLUMN IF NOT EXISTS "
                 "ocr_confirmed BOOLEAN NOT NULL DEFAULT TRUE"
+            )
+        )
+        connection.execute(
+            text(
+                "ALTER TABLE policies ADD COLUMN IF NOT EXISTS "
+                "reminders_enabled BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
+        connection.execute(
+            text("ALTER TABLE policies ADD COLUMN IF NOT EXISTS last_reminder_payment_date DATE")
+        )
+        connection.execute(
+            text(
+                "ALTER TABLE policy_access ADD COLUMN IF NOT EXISTS "
+                "read_only BOOLEAN NOT NULL DEFAULT FALSE"
             )
         )
 
@@ -2480,6 +2770,10 @@ def policy_detail(
             .order_by(PolicyAccess.id)
         )
     )
+    current_access = get_policy_access(db, policy.id, current_user.id)
+    can_edit = policy.owner_id == current_user.id or (
+        current_access is not None and not current_access.read_only
+    )
     cost_share = user_policy_cost_shares(db, [policy], current_user.id)[policy.id]
     owner_percentage = Decimal("100") - sum(
         (access.percentage for access in accesses),
@@ -2516,6 +2810,8 @@ def policy_detail(
             request,
             policy=policy,
             accesses=accesses,
+            current_access=current_access,
+            can_edit=can_edit,
             is_owner=policy.owner_id == current_user.id,
             owner_percentage=owner_percentage,
             cost_share=cost_share,
@@ -2525,6 +2821,138 @@ def policy_detail(
             document_types=DOCUMENT_TYPES,
             today=date.today().isoformat(),
         ),
+    )
+
+
+@app.post("/policies/{policy_id}/reminders")
+def update_policy_reminders(
+    policy_id: int,
+    request: Request,
+    enabled: Annotated[bool, Form()] = False,
+    csrf: str = Form(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    validate_csrf(request, csrf)
+    policy = get_owned_policy(db, policy_id, current_user.id)
+    owner = db.get(User, policy.owner_id)
+    if enabled and (owner is None or not owner.email):
+        raise HTTPException(status_code=400, detail="Für Erinnerungen wird eine E-Mail-Adresse benötigt.")
+    old_enabled = policy.reminders_enabled
+    policy.reminders_enabled = enabled
+    log_policy_change(
+        db,
+        policy,
+        current_user,
+        "E-Mail-Erinnerungen geändert",
+        {
+            "E-Mail-Erinnerung": {
+                "alt": "Aktiv" if old_enabled else "Inaktiv",
+                "neu": "Aktiv" if enabled else "Inaktiv",
+            }
+        },
+    )
+    db.commit()
+    return RedirectResponse(f"/policies/{policy.id}", status_code=303)
+
+
+@app.get("/policies/{policy_id}/export")
+def export_policy(
+    policy_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    policy = get_policy(db, policy_id, current_user.id)
+    documents = list(
+        db.scalars(
+            select(PolicyDocument)
+            .where(PolicyDocument.policy_id == policy.id)
+            .order_by(PolicyDocument.document_date, PolicyDocument.id)
+        )
+    )
+    accesses = list(
+        db.scalars(
+            select(PolicyAccess)
+            .where(PolicyAccess.policy_id == policy.id)
+            .order_by(PolicyAccess.id)
+        )
+    )
+    family_shares = list(
+        db.scalars(
+            select(PolicyShare)
+            .where(PolicyShare.policy_id == policy.id)
+            .order_by(PolicyShare.id)
+        )
+    )
+    changes = list(
+        db.scalars(
+            select(PolicyChange)
+            .where(PolicyChange.policy_id == policy.id)
+            .order_by(PolicyChange.created_at, PolicyChange.id)
+        )
+    )
+
+    document_names: dict[int, str] = {}
+    used_name_keys: set[str] = set()
+    for document in documents:
+        filename = unique_export_filename(document, used_name_keys)
+        document_names[document.id] = filename
+        used_name_keys.add(filename.casefold())
+
+    legacy_name = None
+    if policy.document_name:
+        legacy_suffix = Path(policy.document_name).suffix.lower()
+        if legacy_suffix not in ALLOWED_DOCUMENTS:
+            legacy_suffix = ""
+        legacy_name = (
+            f"{export_slug(Path(policy.document_original_name or policy.document_name).stem, 'Dokument', 100)}"
+            f"{legacy_suffix}"
+        )
+
+    payload = policy_export_payload(
+        policy,
+        documents,
+        accesses,
+        family_shares,
+        changes,
+        document_names,
+        legacy_name,
+    )
+    with tempfile.NamedTemporaryFile(prefix="policy-export-", suffix=".zip", delete=False) as temp_file:
+        temp_path = Path(temp_file.name)
+    try:
+        with zipfile.ZipFile(
+            temp_path,
+            "w",
+            compression=zipfile.ZIP_DEFLATED,
+            compresslevel=1,
+        ) as archive:
+            archive.writestr(
+                "policy.json",
+                json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+            )
+            for document in documents:
+                archive.write(
+                    document_path(document.document_name),
+                    f"documents/{document_names[document.id]}",
+                    compress_type=zipfile.ZIP_STORED,
+                )
+            if legacy_name is not None:
+                archive.write(
+                    document_path(policy.document_name),
+                    f"legacy/{legacy_name}",
+                    compress_type=zipfile.ZIP_STORED,
+                )
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+    download_name = f"{export_slug(policy.name, f'police-{policy.id}', 80)}.zip"
+    return TemporaryFileResponse(
+        temp_path,
+        media_type="application/zip",
+        filename=download_name,
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -2562,7 +2990,7 @@ def edit_policy_page(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    policy = get_policy(db, policy_id, current_user.id)
+    policy = get_policy(db, policy_id, current_user.id, write=True)
     return templates.TemplateResponse(
         request,
         "policy_form.html",
@@ -2581,6 +3009,7 @@ def add_policy_share(
     request: Request,
     email: str = Form(...),
     percentage: Decimal = Form(...),
+    read_only: Annotated[bool, Form()] = False,
     csrf: str = Form(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -2609,7 +3038,14 @@ def add_policy_share(
             detail="Die Kostenanteile dürfen zusammen höchstens 100 % betragen.",
         )
 
-    db.add(PolicyAccess(policy_id=policy.id, user_id=user.id, percentage=percentage))
+    db.add(
+        PolicyAccess(
+            policy_id=policy.id,
+            user_id=user.id,
+            percentage=percentage,
+            read_only=read_only,
+        )
+    )
     log_policy_change(
         db,
         policy,
@@ -2618,6 +3054,7 @@ def add_policy_share(
         {
             "Mitverwaltender": {"alt": "–", "neu": user_display_name(user)},
             "Kostenanteil": {"alt": "–", "neu": f"{percentage}%"},
+            "Rechte": {"alt": "–", "neu": "Lesen" if read_only else "Bearbeiten"},
         },
     )
     db.commit()
@@ -2630,6 +3067,7 @@ def update_policy_share(
     user_id: int,
     request: Request,
     percentage: Decimal = Form(...),
+    read_only: Annotated[bool | None, Form()] = None,
     csrf: str = Form(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -2645,13 +3083,17 @@ def update_policy_share(
     )
     if access is None:
         raise HTTPException(status_code=404, detail="Freigabe nicht gefunden.")
+    if read_only is None:
+        read_only = access.read_only
     if total_shared_percentage(db, policy.id, excluding_user_id=user_id) + percentage > Decimal("100"):
         raise HTTPException(
             status_code=400,
             detail="Die Kostenanteile dürfen zusammen höchstens 100 % betragen.",
         )
     old_percentage = access.percentage
+    old_read_only = access.read_only
     access.percentage = percentage
+    access.read_only = read_only
     log_policy_change(
         db,
         policy,
@@ -2665,6 +3107,10 @@ def update_policy_share(
             "Kostenanteil": {
                 "alt": f"{old_percentage}%",
                 "neu": f"{percentage}%",
+            },
+            "Rechte": {
+                "alt": "Lesen" if old_read_only else "Bearbeiten",
+                "neu": "Lesen" if read_only else "Bearbeiten",
             },
         },
     )
@@ -2729,7 +3175,7 @@ async def update_policy(
     db: Session = Depends(get_db),
 ):
     validate_csrf(request, csrf)
-    policy = get_policy(db, policy_id, current_user.id)
+    policy = get_policy(db, policy_id, current_user.id, write=True)
     selected_category = validate_category(category, legacy_category=policy.category)
     if premium_frequency not in FREQUENCIES or cancellation_notice_days < 0:
         raise HTTPException(status_code=400, detail="Bitte Beitragsrhythmus und Kündigungsfrist prüfen.")
@@ -2799,7 +3245,7 @@ async def add_policy_document(
     db: Session = Depends(get_db),
 ):
     validate_csrf(request, csrf)
-    policy = get_policy(db, policy_id, current_user.id)
+    policy = get_policy(db, policy_id, current_user.id, write=True)
     stored_name, original_name = await store_document(document)
     if stored_name is None or original_name is None:
         raise HTTPException(status_code=400, detail="Bitte ein Dokument auswählen.")
@@ -2847,7 +3293,7 @@ def confirm_ocr_document(
     db: Session = Depends(get_db),
 ):
     validate_csrf(request, csrf)
-    policy = get_policy(db, policy_id, current_user.id)
+    policy = get_policy(db, policy_id, current_user.id, write=True)
     document = db.scalar(
         select(PolicyDocument).where(
             PolicyDocument.id == document_id,
@@ -2969,7 +3415,7 @@ def delete_policy_document(
     db: Session = Depends(get_db),
 ):
     validate_csrf(request, csrf)
-    policy = get_policy(db, policy_id, current_user.id)
+    policy = get_policy(db, policy_id, current_user.id, write=True)
     document = db.scalar(
         select(PolicyDocument).where(
             PolicyDocument.id == document_id,
@@ -3051,3 +3497,9 @@ def serve_legacy_document_preview(
 @app.get("/members")
 def members_page(current_user: User = Depends(get_current_user)):
     return RedirectResponse("/", status_code=303)
+
+
+if __name__ == "__main__":
+    with SessionLocal() as db:
+        sent_count = send_due_payment_reminders(db)
+    print(f"{sent_count} Abbuchungserinnerung(en) versendet.")

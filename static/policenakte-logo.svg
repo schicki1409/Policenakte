@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">Policenakte</title>
+  <desc id="desc">Eigenes Dokumentensymbol mit gefalteter Ecke</desc>
+  <rect width="64" height="64" rx="14" fill="#176b57"/>
+  <path d="M19 12h19l9 9v31H19z" fill="#fff"/>
+  <path d="M38 12v10h9z" fill="#a4e6c6"/>
+  <path d="M26 31h14M26 38h14M26 45h9" fill="none" stroke="#176b57" stroke-width="3" stroke-linecap="round"/>
+</svg>

@@ -1,6 +1,6 @@
 # Sicherheitshinweise
 
-Der Capitol Versicherungsmanager verwaltet persönliche Vertragsdaten und Dokumente. Bitte behandle Sicherheitsmeldungen vertraulich.
+Der Policenakte verwaltet persönliche Vertragsdaten und Dokumente. Bitte behandle Sicherheitsmeldungen vertraulich.
 
 ## Sicherheitslücke melden
 

@@ -1,6 +1,6 @@
 # Mitwirken
 
-Danke, dass du zum Capitol Versicherungsmanager beitragen möchtest. Bitte halte Änderungen klein, nachvollziehbar und auf das jeweilige Anliegen beschränkt.
+Danke, dass du zum Policenakte beitragen möchtest. Bitte halte Änderungen klein, nachvollziehbar und auf das jeweilige Anliegen beschränkt.
 
 ## Entwicklungsumgebung
 

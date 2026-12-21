@@ -12,7 +12,7 @@
 {% if missing_start_date %}
   <div class="notice notice-info">
     Für diese Policen fehlt der Vertragsbeginn; deshalb erscheinen sie nicht im Kalender:
-    {% for policy in missing_start_date %}<a href="/policies/{{ policy.id }}/edit">{{ policy.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}.
+    {% for policy in missing_start_date %}<a href="/policies/{{ policy.id }}">{{ policy.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}.
   </div>
 {% endif %}
 <div class="calendar-layout">

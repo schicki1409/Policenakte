@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -23,6 +24,7 @@ from app import (
     PolicyAccess,
     PolicyChange,
     PolicyDocument,
+    PaymentReminder,
     User,
     add_policy_share,
     add_policy_document,
@@ -45,6 +47,9 @@ from app import (
     document_mime_type,
     extract_document_text,
     extract_policy_fields,
+    export_policy,
+    send_due_payment_reminders,
+    update_policy_reminders,
     dashboard,
     find_user_for_login,
     get_current_user,
@@ -72,6 +77,7 @@ from app import (
     update_policy,
     update_user_role,
     policy_participant_costs,
+    unique_export_filename,
     login,
     hash_password,
     verify_password,
@@ -983,7 +989,7 @@ class FamilyCostAuditTest(unittest.TestCase):
         self.assertIn(b"nav-logout-button", family_page.body)
         self.assertLess(
             family_page.body.index(b'class="nav-logout"'),
-            family_page.body.index(b'<nav aria-label="Hauptnavigation">'),
+            family_page.body.index(b'<nav class="main-nav" aria-label="Hauptnavigation">'),
         )
         self.assertNotIn(b"Private policy", family_page.body)
         self.assertNotIn(b"Hidden Insurance", family_page.body)
@@ -1474,6 +1480,393 @@ class NoEmailAdminAuthTest(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 303)
         self.assertEqual(get_policy(self.db, policy.id, self.admin.id).name, "Admin shared policy")
+
+
+class PolicyExportTest(unittest.TestCase):
+    def call_with_invalid_range(self, response):
+        messages = []
+
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            messages.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/policies/1/export",
+            "raw_path": b"/policies/1/export",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [(b"host", b"testserver"), (b"range", b"invalid")],
+            "client": ("testclient", 50000),
+            "server": ("testserver", 80),
+        }
+        asyncio.run(response(scope, receive, send))
+        return messages
+
+    def test_export_filename_collision_ignores_case(self):
+        first = PolicyDocument(
+            id=1,
+            policy_id=1,
+            document_name="first.pdf",
+            original_name="Invoice.pdf",
+            document_type="Sonstiges",
+            document_date=date(2026, 1, 1),
+        )
+        second = PolicyDocument(
+            id=2,
+            policy_id=1,
+            document_name="second.pdf",
+            original_name="invoice.pdf",
+            document_type="Sonstiges",
+            document_date=date(2026, 1, 1),
+        )
+        used_name_keys = set()
+        first_name = unique_export_filename(first, used_name_keys)
+        used_name_keys.add(first_name.casefold())
+        second_name = unique_export_filename(second, used_name_keys)
+
+        self.assertNotEqual(first_name.casefold(), second_name.casefold())
+        self.assertTrue(second_name.endswith(f"_{second.id}.pdf"))
+
+    def test_export_contains_named_documents_and_policy_data(self):
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        with tempfile.TemporaryDirectory() as upload_dir, Session(engine, expire_on_commit=False) as db:
+            user = User(
+                email="owner@example.com",
+                password_hash="hash",
+                role="user",
+                is_verified=True,
+            )
+            db.add(user)
+            db.flush()
+            policy = Policy(
+                owner_id=user.id,
+                name="Hausrat / 2026",
+                provider="Test",
+                premium_amount=Decimal("120.50"),
+                premium_frequency="annual",
+                cancellation_notice_days=30,
+                notes="Export test",
+            )
+            db.add(policy)
+            db.flush()
+            stored_path = Path(upload_dir) / "stored.pdf"
+            stored_path.write_bytes(b"%PDF-export")
+            document = PolicyDocument(
+                policy_id=policy.id,
+                document_name=stored_path.name,
+                original_name="Rechnung final.pdf",
+                document_type="Beitragsrechnung",
+                document_date=date(2026, 12, 18),
+                summary="Beitragsfälligkeit",
+                ocr_confirmed=True,
+            )
+            change = PolicyChange(
+                policy_id=policy.id,
+                policy_name=policy.name,
+                owner_id=user.id,
+                actor_name="Owner",
+                action="Testaktion",
+                changes={"Notiz": {"alt": "–", "neu": "Export test"}},
+            )
+            db.add(document)
+            db.add(change)
+            db.commit()
+
+            with patch("app.UPLOAD_DIR", Path(upload_dir)):
+                response = export_policy(policy.id, current_user=user, db=db)
+                try:
+                    self.assertEqual(response.media_type, "application/zip")
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+                    expected_name = "documents/2026-12-18_Beitragsrechnung_Rechnung_final.pdf"
+                    with zipfile.ZipFile(response.path) as archive:
+                        self.assertIn("policy.json", archive.namelist())
+                        self.assertIn(expected_name, archive.namelist())
+                        self.assertEqual(archive.read(expected_name), b"%PDF-export")
+                        payload = json.loads(archive.read("policy.json"))
+                        self.assertEqual(payload["policy"]["name"], "Hausrat / 2026")
+                        self.assertEqual(payload["documents"][0]["file"], expected_name)
+                        self.assertEqual(payload["history"][0]["action"], "Testaktion")
+                finally:
+                    if Path(response.path).exists():
+                        messages = self.call_with_invalid_range(response)
+                        self.assertEqual(messages[0]["status"], 400)
+                    self.assertFalse(Path(response.path).exists())
+        engine.dispose()
+
+
+class ReadOnlySharingTest(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite://")
+        Base.metadata.create_all(self.engine)
+        self.db = Session(self.engine, expire_on_commit=False)
+        self.owner = User(email="owner@example.com", password_hash="hash", role="user", is_verified=True)
+        self.reader = User(email="reader@example.com", password_hash="hash", role="user", is_verified=True)
+        self.editor = User(email="editor@example.com", password_hash="hash", role="user", is_verified=True)
+        self.db.add_all([self.owner, self.reader, self.editor])
+        self.db.flush()
+        self.policy = Policy(
+            owner_id=self.owner.id,
+            name="Shared policy",
+            provider="Test",
+            premium_amount=Decimal("100"),
+            premium_frequency="annual",
+            cancellation_notice_days=30,
+        )
+        self.db.add(self.policy)
+        self.db.flush()
+        self.db.add_all(
+            [
+                PolicyAccess(
+                    policy_id=self.policy.id,
+                    user_id=self.reader.id,
+                    percentage=Decimal("25"),
+                    read_only=True,
+                ),
+                PolicyAccess(
+                    policy_id=self.policy.id,
+                    user_id=self.editor.id,
+                    percentage=Decimal("25"),
+                    read_only=False,
+                ),
+            ]
+        )
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def make_request(self, path):
+        return Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": path,
+                "headers": [],
+                "query_string": b"",
+                "session": {"csrf_token": "csrf"},
+            }
+        )
+
+    def test_read_only_can_view_but_cannot_write(self):
+        self.assertEqual(get_policy(self.db, self.policy.id, self.reader.id).id, self.policy.id)
+        with self.assertRaises(HTTPException) as error:
+            get_policy(self.db, self.policy.id, self.reader.id, write=True)
+        self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(
+            get_policy(self.db, self.policy.id, self.editor.id, write=True).id,
+            self.policy.id,
+        )
+
+        page = policy_detail(
+            self.policy.id,
+            self.make_request(f"/policies/{self.policy.id}"),
+            current_user=self.reader,
+            db=self.db,
+        )
+        self.assertIn(b"Leserechte", page.body)
+        self.assertNotIn(b"document-upload", page.body)
+        self.assertNotIn(b">Bearbeiten</a>", page.body)
+
+    def test_read_only_upload_is_rejected_before_file_processing(self):
+        request = self.make_request(f"/policies/{self.policy.id}/documents")
+        upload = UploadFile(filename="test.pdf", file=BytesIO(b"%PDF-test"))
+        with patch("app.store_document", new=AsyncMock()) as store:
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(
+                    add_policy_document(
+                        self.policy.id,
+                        request,
+                        csrf="csrf",
+                        document=upload,
+                        current_user=self.reader,
+                        db=self.db,
+                    )
+                )
+            self.assertEqual(error.exception.status_code, 403)
+            store.assert_not_awaited()
+
+    def test_owner_can_change_read_only_flag(self):
+        update_policy_share(
+            self.policy.id,
+            self.reader.id,
+            self.make_request(f"/policies/{self.policy.id}/shares/{self.reader.id}"),
+            percentage=Decimal("25"),
+            read_only=False,
+            csrf="csrf",
+            current_user=self.owner,
+            db=self.db,
+        )
+        self.assertEqual(get_policy(self.db, self.policy.id, self.reader.id, write=True).id, self.policy.id)
+
+    def test_omitted_read_only_preserves_existing_permission(self):
+        update_policy_share(
+            self.policy.id,
+            self.reader.id,
+            self.make_request(f"/policies/{self.policy.id}/shares/{self.reader.id}"),
+            percentage=Decimal("25"),
+            csrf="csrf",
+            current_user=self.owner,
+            db=self.db,
+        )
+        access = self.db.scalar(
+            select(PolicyAccess).where(
+                PolicyAccess.policy_id == self.policy.id,
+                PolicyAccess.user_id == self.reader.id,
+            )
+        )
+        self.assertTrue(access.read_only)
+        with self.assertRaises(HTTPException) as error:
+            get_policy(self.db, self.policy.id, self.reader.id, write=True)
+        self.assertEqual(error.exception.status_code, 403)
+
+
+class PaymentReminderTest(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite://")
+        Base.metadata.create_all(self.engine)
+        self.db = Session(self.engine, expire_on_commit=False)
+        self.owner = User(
+            email="owner@example.com",
+            password_hash="hash",
+            role="user",
+            is_verified=True,
+        )
+        self.db.add(self.owner)
+        self.db.flush()
+        self.policy = Policy(
+            owner_id=self.owner.id,
+            name="Kfz",
+            provider="Test",
+            premium_amount=Decimal("100"),
+            premium_frequency="monthly",
+            start_date=date(2026, 12, 20),
+            cancellation_notice_days=30,
+            reminders_enabled=False,
+        )
+        self.db.add(self.policy)
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def make_request(self):
+        return Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": f"/policies/{self.policy.id}/reminders",
+                "headers": [],
+                "query_string": b"",
+                "session": {"csrf_token": "csrf"},
+            }
+        )
+
+    def test_opt_in_and_duplicate_prevention(self):
+        self.assertFalse(self.policy.reminders_enabled)
+        update_policy_reminders(
+            self.policy.id,
+            self.make_request(),
+            enabled=True,
+            csrf="csrf",
+            current_user=self.owner,
+            db=self.db,
+        )
+        self.assertTrue(self.policy.reminders_enabled)
+        with patch("app.send_email", return_value=True) as send:
+            self.assertEqual(
+                send_due_payment_reminders(self.db, today=date(2026, 12, 18)),
+                1,
+            )
+            self.assertEqual(
+                send_due_payment_reminders(self.db, today=date(2026, 12, 18)),
+                0,
+            )
+            send.assert_called_once()
+        self.assertEqual(self.policy.last_reminder_payment_date, date(2026, 12, 20))
+
+    def test_reenable_does_not_resend_processed_payment(self):
+        self.policy.reminders_enabled = True
+        self.policy.last_reminder_payment_date = date(2026, 12, 20)
+        self.db.commit()
+        update_policy_reminders(
+            self.policy.id,
+            self.make_request(),
+            enabled=False,
+            csrf="csrf",
+            current_user=self.owner,
+            db=self.db,
+        )
+        update_policy_reminders(
+            self.policy.id,
+            self.make_request(),
+            enabled=True,
+            csrf="csrf",
+            current_user=self.owner,
+            db=self.db,
+        )
+        with patch("app.send_email", return_value=True) as send:
+            self.assertEqual(
+                send_due_payment_reminders(self.db, today=date(2026, 12, 18)),
+                0,
+            )
+            send.assert_not_called()
+
+    def test_payment_history_prevents_resend_after_schedule_change(self):
+        self.policy.reminders_enabled = True
+        self.db.commit()
+        with patch("app.send_email", return_value=True) as send:
+            self.assertEqual(
+                send_due_payment_reminders(self.db, today=date(2026, 12, 18)),
+                1,
+            )
+            self.policy.start_date = date(2026, 12, 19)
+            self.db.commit()
+            self.assertEqual(
+                send_due_payment_reminders(self.db, today=date(2026, 12, 18)),
+                1,
+            )
+            self.policy.start_date = date(2026, 12, 20)
+            self.db.commit()
+            self.assertEqual(
+                send_due_payment_reminders(self.db, today=date(2026, 12, 18)),
+                0,
+            )
+            self.assertEqual(send.call_count, 2)
+        reminders = list(self.db.scalars(select(PaymentReminder)))
+        self.assertEqual(len(reminders), 2)
+
+    def test_disabled_policy_sends_nothing(self):
+        with patch("app.send_email", return_value=True) as send:
+            self.assertEqual(
+                send_due_payment_reminders(self.db, today=date(2026, 12, 18)),
+                0,
+            )
+            send.assert_not_called()
+
+    def test_failed_delivery_is_retried(self):
+        self.policy.reminders_enabled = True
+        self.db.commit()
+        with patch("app.send_email", side_effect=[False, True]) as send:
+            self.assertEqual(
+                send_due_payment_reminders(self.db, today=date(2026, 12, 18)),
+                0,
+            )
+            self.assertIsNone(self.policy.last_reminder_payment_date)
+            self.assertEqual(
+                send_due_payment_reminders(self.db, today=date(2026, 12, 18)),
+                1,
+            )
+            self.assertEqual(send.call_count, 2)
 
 
 if __name__ == "__main__":

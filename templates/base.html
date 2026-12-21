@@ -3,42 +3,44 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Capitol Versicherungsmanager{% endblock %}</title>
+  <title>{% block title %}Policenakte{% endblock %}</title>
   <link rel="stylesheet" href="/static/style.css">
-  <link rel="icon" type="image/png" href="/static/capitol-logo.png">
+  <link rel="icon" type="image/svg+xml" href="/static/policenakte-logo.svg">
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="Capitol Versicherungsmanager">
-      <img src="/static/capitol-logo.png" alt="" class="brand-logo">
-      <span>Capitol Versicherungsmanager</span>
-    </a>
-    {% if request.session.get("user_id") %}
-      <div class="topbar-actions">
-        <form class="nav-logout" method="post" action="/logout">
-          <input type="hidden" name="csrf" value="{{ csrf_token }}">
-          <button type="submit" class="button button-muted nav-logout-button">Abmelden</button>
-        </form>
-        <nav aria-label="Hauptnavigation">
-          {% if request.session.get("user_role") == "admin" %}
-            <a href="/admin">Benutzerverwaltung</a>
-            <a href="/settings">Profil & Passwort</a>
-          {% else %}
-            <a href="/">Dashboard</a>
-            <a href="/policies">Policen</a>
-            <a href="/family">Familie</a>
-            <a href="/costs">Kosten</a>
-            <a href="/history">Änderungen</a>
-            <a href="/calendar">Beitragskalender</a>
-            <a href="/settings">Profil & Einstellungen</a>
-          {% endif %}
+    <div class="topbar-primary">
+      <a class="brand" href="/" aria-label="Policenakte">
+        <img src="/static/policenakte-logo.svg" alt="" class="brand-logo">
+        <span>Policenakte</span>
+      </a>
+      <div class="topbar-account">
+        {% if request.session.get("user_id") %}
           <span class="nav-user-name">{{ request.session.get("user_name") or request.session.get("user_email", "") }}</span>
-        </nav>
+          <form class="nav-logout" method="post" action="/logout">
+            <input type="hidden" name="csrf" value="{{ csrf_token }}">
+            <button type="submit" class="button button-muted nav-logout-button">Abmelden</button>
+          </form>
+        {% else %}
+          <a class="button button-muted nav-logout-button" href="/login">Anmelden</a>
+          <a href="/register">Registrieren</a>
+        {% endif %}
       </div>
-    {% else %}
-      <nav aria-label="Hauptnavigation">
-        <a href="/login">Anmelden</a>
-        <a href="/register">Registrieren</a>
+    </div>
+    {% if request.session.get("user_id") %}
+      <nav class="main-nav" aria-label="Hauptnavigation">
+        {% if request.session.get("user_role") == "admin" %}
+          <a href="/admin">Benutzerverwaltung</a>
+          <a href="/settings">Profil & Passwort</a>
+        {% else %}
+          <a href="/">Dashboard</a>
+          <a href="/policies">Policen</a>
+          <a href="/family">Familie</a>
+          <a href="/costs">Kosten</a>
+          <a href="/history">Änderungen</a>
+          <a href="/calendar">Beitragskalender</a>
+          <a href="/settings">Profil & Einstellungen</a>
+        {% endif %}
       </nav>
     {% endif %}
   </header>
