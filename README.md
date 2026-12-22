@@ -2,8 +2,17 @@
 
 Ein lokal selbst gehosteter Prototyp für die persönliche Verwaltung von Versicherungsverträgen, Beiträgen, Unterlagen und Kündigungsfristen.
 
-**Beta · Version 0.7.0**  
+**Beta · Version 0.1**
 Die App-Version wird in `app.py` gepflegt und im Footer sowie in den FastAPI-Metadaten ausgegeben.
+
+## Screenshots
+
+- [Anmelden](docs/screenshots/login.png)
+- [Dashboard](docs/screenshots/dashboard.png)
+- [Policendetail](docs/screenshots/policy-detail.png)
+- [Alle Policen](docs/screenshots/policies.png)
+- [Familienübersicht](docs/screenshots/family.png)
+- [Kostenübersicht](docs/screenshots/costs.png)
 
 ## Konzept und Umfang
 

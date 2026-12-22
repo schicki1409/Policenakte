@@ -40,7 +40,7 @@
   </div>
   <p class="muted">Dein Kostenanteil: {{ owner_percentage }} %. Die Anteile der Mitverwaltenden werden davon abgezogen und müssen zusammen höchstens 100 % ergeben.</p>
   {% if policy.owner.email %}
-  <form method="post" action="/policies/{{ policy.id }}/reminders" class="share-form">
+  <form method="post" action="/policies/{{ policy.id }}/reminders" class="share-form reminder-form">
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
     <label><input type="checkbox" name="enabled" value="true" {% if policy.reminders_enabled %}checked{% endif %}> E-Mail-Erinnerung 7 Tage vor der nächsten Abbuchung</label>
     <button class="button button-muted" type="submit">Erinnerungseinstellung speichern</button>

@@ -186,6 +186,10 @@ fieldset { min-width: 0; }
 .share-edit-form label { width: 130px; }
 .share-row > form:last-child { padding-bottom: 6px; }
 .share-form { display: grid; grid-template-columns: minmax(220px, 1fr) 160px auto; align-items: end; gap: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
+.reminder-form { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; }
+.reminder-form label { flex-direction: row; align-items: center; justify-content: center; gap: 8px; width: auto; text-align: center; }
+.reminder-form input[type="checkbox"] { width: auto; margin: 0; }
+.reminder-form .button { flex: 0 0 auto; text-align: center; }
 .month-navigation { display: flex; align-items: center; gap: 14px; }
 .month-navigation strong { min-width: 145px; text-align: center; }
 .calendar-panel { padding: 12px; }
