@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Verträge prüfen · Policenakte{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Vertragsprüfung</p><h1>Fällige Verträge</h1><p class="muted">Diese eigenen Policen haben ein erreichtes oder überschrittenes Vertragsende.</p></div>
+</div>
+{% for policy in policies %}
+<section class="panel contract-review-item">
+  <div class="section-heading">
+    <div><p class="eyebrow">{{ policy.provider }}</p><h2>{{ policy.name }}</h2></div>
+    <span class="date-pill">{{ policy.end_date|date_de }}</span>
+  </div>
+  <p>Das hinterlegte Vertragsende ist erreicht. Besteht der Vertrag noch, oder soll er um ein Jahr verlängert werden?</p>
+  <p><a href="/policies/{{ policy.id }}">Police und Vertragsdetails öffnen</a></p>
+  <form method="post" action="/contract-review/{{ policy.id }}" class="contract-review-actions">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <button class="button button-muted" type="submit" name="decision" value="continue">Besteht weiter</button>
+    <button class="button" type="submit" name="decision" value="extend">Um ein Jahr verlängern</button>
+  </form>
+</section>
+{% endfor %}
+{% endblock %}

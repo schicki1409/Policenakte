@@ -63,6 +63,7 @@ DATABASE_URL = URL.create(
 )
 APP_VERSION = "0.1"
 APP_RELEASE_STATUS = "Beta"
+TUTORIAL_VERSION = 1
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "data/uploads"))
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_OCR_PAGES = 20
@@ -106,6 +107,53 @@ INSURANCE_CATEGORIES = (
     "Pferdehaftpflichtversicherung",
     "Pferde-OP-Versicherung",
     "Pferdekrankenversicherung",
+    "Risikolebensversicherung",
+    "Gemischte Lebensversicherung",
+    "Pflegerentenversicherung",
+    "Krankenversicherung",
+    "Dread-Disease-Versicherung",
+    "Grundfähigkeitsversicherung",
+    "Pflegekostenversicherung",
+    "Pflegetagegeldversicherung",
+    "Kfz-Haftpflichtversicherung",
+    "Privathaftpflichtversicherung",
+    "Tierhalterhaftpflichtversicherung",
+    "Betriebshaftpflichtversicherung",
+    "Berufshaftpflichtversicherung",
+    "Produkthaftpflichtversicherung",
+    "Bauherrenhaftpflichtversicherung",
+    "Öltankhaftpflichtversicherung",
+    "Haus- und Grundbesitzerhaftpflichtversicherung",
+    "Umwelthaftpflichtversicherung",
+    "D&O-Versicherung",
+    "EPLI (Employers Practice Liability Versicherung)",
+    "Betriebsunterbrechungsversicherung",
+    "Geschäftsinhaltsversicherung",
+    "Rücklaufversicherung",
+    "Bauleistungsversicherung",
+    "Maschinenkasko- und Maschinenbruchversicherung",
+    "Kreditversicherung",
+    "Exportkreditversicherung",
+    "Kautionsversicherung",
+    "Warenkreditversicherung",
+    "Vertrauensschadenversicherung",
+    "Montageversicherung",
+    "Elementarversicherung",
+    "Wetterversicherung",
+    "Hagelschadenversicherung",
+    "Reiserücktrittsversicherung",
+    "Reisemittelversäumnisversicherung",
+    "Reisegepäckversicherung",
+    "Reiseunfallversicherung",
+    "Reisekrankenversicherung",
+    "Reiserücktransportversicherung",
+    "Reiseprivathaftpflichtversicherung",
+    "Reiseassistenzversicherung",
+    "Transportversicherung",
+    "Private Arbeitslosenversicherung",
+    "Tierversicherung",
+    "Fahrerschutzversicherung",
+    "Kidnap&Ransom",
     "Sonstige",
 )
 ANNUAL_MULTIPLIERS = {
@@ -116,10 +164,12 @@ ANNUAL_MULTIPLIERS = {
     "once": 0,
 }
 BILLING_INTERVAL_MONTHS = {"monthly": 1, "quarterly": 3, "semiannual": 6, "annual": 12}
+NEW_PREMIUM_DOCUMENT_TYPE = "Neue Beitragsrechnung"
 DOCUMENT_TYPES = (
     "Police / Versicherungsvertrag",
     "Nachtrag / Vertragsänderung",
     "Beitragsrechnung",
+    NEW_PREMIUM_DOCUMENT_TYPE,
     "Zahlungsnachweis",
     "Schriftwechsel / Post",
     "Schaden / Leistung",
@@ -132,6 +182,29 @@ MONTH_NAMES = (
 )
 WEEKDAY_NAMES = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 THEME_OPTIONS = ("light", "dark", "system")
+TUTORIAL_STEPS = (
+    {
+        "version": 1,
+        "title": "Policen anlegen",
+        "text": "Erfasse Versicherer, Versicherungsart, Beitrag und Vertragsdaten. Die Versicherungsnummer hilft später bei der Duplikatprüfung.",
+        "link": "/policies/new",
+        "link_label": "Police hinzufügen",
+    },
+    {
+        "version": 1,
+        "title": "Dokumente hochladen und prüfen",
+        "text": "Lade Verträge und Rechnungen hoch. Die lokale OCR schlägt Dokumentart und Zusammenfassung vor; größere PDFs werden manuell geprüft.",
+        "link": "/policies",
+        "link_label": "Zu den Policen",
+    },
+    {
+        "version": 1,
+        "title": "Fristen und Duplikate im Blick",
+        "text": "Fällige Verträge werden nach dem Login abgefragt. Mögliche doppelte Policen werden in der Liste und auf der Detailseite markiert.",
+        "link": "/policies",
+        "link_label": "Policenliste öffnen",
+    },
+)
 POLICY_CATEGORY_MARKERS = (
     ("Hundehaftpflichtversicherung", ("hundehaftpflicht",)),
     ("Tierkrankenversicherung & Hundeversicherung", ("tierkrankenversicherung", "hundekrankenversicherung")),
@@ -229,6 +302,7 @@ class User(Base):
         server_default=text("TRUE"),
     )
     auth_version: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    tutorial_version: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     must_change_password: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
@@ -280,6 +354,7 @@ class Policy(Base):
         server_default=text("FALSE"),
     )
     last_reminder_payment_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    contract_reviewed_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     document_name: Mapped[str | None] = mapped_column(String(255))
     document_original_name: Mapped[str | None] = mapped_column(String(255))
 
@@ -319,6 +394,11 @@ class PolicyDocument(Base):
     document_date: Mapped[date] = mapped_column(Date)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     ocr_confirmed: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=text("TRUE"),
+    )
+    ocr_performed: Mapped[bool] = mapped_column(
         Boolean,
         default=True,
         server_default=text("TRUE"),
@@ -416,12 +496,17 @@ class DocumentYearGroup(NamedTuple):
     months: list[DocumentMonthGroup]
 
 
+class OcrNotAvailableError(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class DocumentAnalysis:
     suggested_type: str
     summary: str
     policy_fields: dict[str, str] = field(default_factory=dict)
     document_date: str | None = None
+    ocr_performed: bool = True
 
 
 @dataclass(frozen=True)
@@ -892,6 +977,7 @@ def policy_export_payload(
             "responsible_id": policy.responsible_id,
             "reminders_enabled": policy.reminders_enabled,
             "last_reminder_payment_date": policy.last_reminder_payment_date,
+            "contract_reviewed_end_date": policy.contract_reviewed_end_date,
         },
         "documents": [
             {
@@ -901,6 +987,7 @@ def policy_export_payload(
                 "original_name": document.original_name,
                 "summary": document.summary,
                 "confirmed": document.ocr_confirmed,
+                "ocr_performed": document.ocr_performed,
                 "uploaded_at": document.uploaded_at,
                 "file": f"documents/{document_names[document.id]}",
             }
@@ -950,11 +1037,20 @@ class TemporaryFileResponse(FileResponse):
             Path(self.path).unlink(missing_ok=True)
 
 
-def validate_category(category: str, legacy_category: str | None = None) -> str:
+def validate_category(category: str) -> str:
     normalized = category.strip()
-    if normalized and normalized not in INSURANCE_CATEGORIES and normalized != legacy_category:
-        raise HTTPException(status_code=400, detail="Bitte eine Versicherungsart aus der Auswahlliste wählen.")
+    if len(normalized) > 100:
+        raise HTTPException(status_code=400, detail="Die Versicherungsart darf höchstens 100 Zeichen lang sein.")
     return normalized
+
+
+def resolve_category(category: str, custom_category: str = "") -> str:
+    if category != "__custom__":
+        return validate_category(category)
+    normalized = custom_category.strip()
+    if not normalized:
+        raise HTTPException(status_code=400, detail="Bitte eine eigene Versicherungsart eingeben.")
+    return validate_category(normalized)
 
 
 def validate_provider_domain(value: str) -> str | None:
@@ -1098,12 +1194,22 @@ def image_to_text(image: Image.Image) -> str:
         grayscale.close()
 
 
+def document_needs_manual_review(path: Path) -> bool:
+    if path.suffix.lower() != ".pdf":
+        return False
+    try:
+        with pdfium.PdfDocument(path) as pdf:
+            return len(pdf) > MAX_OCR_PAGES
+    except (pdfium.PdfiumError, OSError, ValueError):
+        return False
+
+
 def extract_document_text(path: Path) -> str:
     if path.suffix.lower() == ".pdf":
         page_texts = []
         with pdfium.PdfDocument(path) as pdf:
             if len(pdf) > MAX_OCR_PAGES:
-                raise ValueError(f"Für die lokale Auswertung sind höchstens {MAX_OCR_PAGES} PDF-Seiten erlaubt.")
+                raise OcrNotAvailableError(f"Für die lokale Auswertung sind höchstens {MAX_OCR_PAGES} PDF-Seiten erlaubt.")
             for index in range(len(pdf)):
                 page = pdf[index]
                 try:
@@ -1166,6 +1272,10 @@ def suggest_document_type(text_content: str) -> str:
         ("Schaden / Leistung", ("schadenmeldung", "schadennummer", "leistungsabrechnung", "erstattung")),
         ("Nachtrag / Vertragsänderung", ("nachtrag", "vertragsänderung", "änderungsmitteilung")),
         ("Zahlungsnachweis", ("zahlungsnachweis", "zahlungsbestätigung", "überweisungsbestätigung")),
+        (
+            NEW_PREMIUM_DOCUMENT_TYPE,
+            ("neue beitragsrechnung", "beitragserhöhung", "beitrag fürs folgejahr", "beitrag für das folgejahr"),
+        ),
         ("Beitragsrechnung", ("beitragsrechnung", "zahlungsaufforderung")),
         ("Police / Versicherungsvertrag", ("versicherungsschein", "versicherungspolice", "versicherungsvertrag")),
         ("Schriftwechsel / Post", ("sehr geehrte", "mit freundlichen grüßen", "betreff:")),
@@ -1357,6 +1467,8 @@ async def analyze_stored_document(stored_name: str) -> DocumentAnalysis:
             status_code=503,
             detail="Die lokale OCR konnte das Dokument nicht verarbeiten. Bitte versuche es erneut.",
         ) from error
+    except OcrNotAvailableError:
+        return DocumentAnalysis(suggested_type="Sonstiges", summary="", ocr_performed=False)
     except (pdfium.PdfiumError, OSError, ValueError, Image.DecompressionBombError) as error:
         remove_document(stored_name)
         raise HTTPException(
@@ -1424,6 +1536,37 @@ def get_owned_policy(db: Session, policy_id: int, owner_id: int) -> Policy:
     return policy
 
 
+def due_contract_policies(db: Session, user_id: int, today: date | None = None) -> list[Policy]:
+    today = today or date.today()
+    return list(
+        db.scalars(
+            select(Policy)
+            .where(
+                Policy.owner_id == user_id,
+                Policy.end_date.is_not(None),
+                Policy.end_date <= today,
+                or_(
+                    Policy.contract_reviewed_end_date.is_(None),
+                    Policy.contract_reviewed_end_date != Policy.end_date,
+                ),
+            )
+            .order_by(Policy.end_date, Policy.id)
+        )
+    )
+
+
+def tutorial_path(user: User) -> str | None:
+    if user.role == "admin" or user.must_change_password:
+        return None
+    return "/tutorial" if user.tutorial_version < TUTORIAL_VERSION else None
+
+
+def contract_review_path(db: Session, user: User) -> str | None:
+    if user.role == "admin" or user.must_change_password:
+        return None
+    return "/contract-review" if due_contract_policies(db, user.id) else None
+
+
 def validate_share_percentage(percentage: Decimal) -> Decimal:
     if (
         not percentage.is_finite()
@@ -1472,6 +1615,76 @@ def accessible_policies(db: Session, user_id: int) -> list[Policy]:
             .order_by(Policy.name)
         )
     )
+
+
+class DuplicatePolicyPair(NamedTuple):
+    first: Policy
+    second: Policy
+    reason: str
+
+
+def normalize_duplicate_value(value: str | None) -> str:
+    normalized = unicodedata.normalize(
+        "NFKD",
+        (value or "").replace("ß", "ss"),
+    ).encode("ascii", "ignore").decode().casefold()
+    return re.sub(r"[^a-z0-9]+", "", normalized)
+
+
+CATEGORY_ALIASES = {
+    "hausrat": "hausrat",
+    "hausratversicherung": "hausrat",
+    "kfz": "kfz",
+    "kfzversicherung": "kfz",
+    "kraftfahrzeug": "kfz",
+    "kraftfahrzeugversicherung": "kfz",
+    "haftpflicht": "haftpflicht",
+    "haftpflichtversicherung": "haftpflicht",
+    "privathaftpflicht": "haftpflicht",
+    "privathaftpflichtversicherung": "haftpflicht",
+    "privatehaftpflichtversicherung": "haftpflicht",
+}
+
+
+def normalize_category(value: str | None) -> str:
+    normalized = normalize_duplicate_value(value)
+    return CATEGORY_ALIASES.get(normalized, normalized)
+
+
+def duplicate_policy_reason(first: Policy, second: Policy) -> str | None:
+    reasons = []
+    first_provider = normalize_duplicate_value(first.provider)
+    second_provider = normalize_duplicate_value(second.provider)
+    if first_provider and first_provider == second_provider:
+        first_number = normalize_duplicate_value(first.policy_number)
+        second_number = normalize_duplicate_value(second.policy_number)
+        if first_number and second_number:
+            if first_number == second_number:
+                reasons.append("Gleiche Versicherungsnummer")
+        else:
+            first_name = normalize_duplicate_value(first.name)
+            if (
+                first_name
+                and first_name == normalize_duplicate_value(second.name)
+                and first.start_date is not None
+                and first.start_date == second.start_date
+            ):
+                reasons.append("Gleicher Name und Vertragsbeginn")
+
+    first_category = normalize_category(first.category)
+    if first_category and first_category == normalize_category(second.category):
+        reasons.append("Gleiche Versicherungsart")
+    return "; ".join(reasons) if reasons else None
+
+
+def find_duplicate_policy_pairs(policies: list[Policy]) -> list[DuplicatePolicyPair]:
+    pairs = []
+    for index, first in enumerate(policies):
+        for second in policies[index + 1:]:
+            reason = duplicate_policy_reason(first, second)
+            if reason is not None:
+                pairs.append(DuplicatePolicyPair(first, second, reason))
+    return pairs
 
 
 def user_policy_cost_shares(
@@ -1874,6 +2087,9 @@ def initialize_storage():
             text("ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_version INTEGER NOT NULL DEFAULT 1")
         )
         connection.execute(
+            text("ALTER TABLE users ADD COLUMN IF NOT EXISTS tutorial_version INTEGER NOT NULL DEFAULT 0")
+        )
+        connection.execute(
             text(
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
                 "theme VARCHAR(10) NOT NULL DEFAULT 'light'"
@@ -1890,12 +2106,21 @@ def initialize_storage():
         )
         connection.execute(
             text(
+                "ALTER TABLE policy_documents ADD COLUMN IF NOT EXISTS "
+                "ocr_performed BOOLEAN NOT NULL DEFAULT TRUE"
+            )
+        )
+        connection.execute(
+            text(
                 "ALTER TABLE policies ADD COLUMN IF NOT EXISTS "
                 "reminders_enabled BOOLEAN NOT NULL DEFAULT FALSE"
             )
         )
         connection.execute(
             text("ALTER TABLE policies ADD COLUMN IF NOT EXISTS last_reminder_payment_date DATE")
+        )
+        connection.execute(
+            text("ALTER TABLE policies ADD COLUMN IF NOT EXISTS contract_reviewed_end_date DATE")
         )
         connection.execute(
             text(
@@ -1958,6 +2183,7 @@ def register(
         theme="light",
         password_hash=hash_password(password),
         role="user",  # Default role
+        tutorial_version=0,
         is_verified=False,
         verification_token=verification_token,
     )
@@ -2037,7 +2263,115 @@ def login(
         return RedirectResponse("/settings?password_required=1", status_code=303)
     if user.role == "admin":
         return RedirectResponse("/admin", status_code=303)
+    tutorial = tutorial_path(user)
+    if tutorial:
+        return RedirectResponse(tutorial, status_code=303)
+    review_path = contract_review_path(db, user)
+    if review_path:
+        return RedirectResponse(review_path, status_code=303)
     return RedirectResponse("/", status_code=303)
+
+
+@app.get("/tutorial")
+def tutorial_page(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.tutorial_version >= TUTORIAL_VERSION:
+        return RedirectResponse(contract_review_path(db, current_user) or "/", status_code=303)
+    tutorial_steps = [
+        step
+        for step in TUTORIAL_STEPS
+        if step["version"] > current_user.tutorial_version
+    ]
+    return templates.TemplateResponse(
+        request,
+        "tutorial.html",
+        templates_context(
+            request,
+            tutorial_steps=tutorial_steps,
+            first_tutorial=current_user.tutorial_version == 0,
+        ),
+    )
+
+
+@app.post("/tutorial/complete")
+def complete_tutorial(
+    request: Request,
+    csrf: str = Form(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    validate_csrf(request, csrf)
+    current_user.tutorial_version = max(current_user.tutorial_version, TUTORIAL_VERSION)
+    db.commit()
+    return RedirectResponse(contract_review_path(db, current_user) or "/", status_code=303)
+
+
+@app.get("/contract-review")
+def contract_review_page(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    policies = due_contract_policies(db, current_user.id)
+    if not policies:
+        return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(
+        request,
+        "contract_review.html",
+        templates_context(request, policies=policies),
+    )
+
+
+@app.post("/contract-review/{policy_id}")
+def review_contract(
+    policy_id: int,
+    request: Request,
+    decision: str = Form(...),
+    csrf: str = Form(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    validate_csrf(request, csrf)
+    if decision not in {"continue", "extend"}:
+        raise HTTPException(status_code=400, detail="Bitte eine gültige Vertragsentscheidung wählen.")
+    policy = get_owned_policy(db, policy_id, current_user.id)
+    today = date.today()
+    if policy.end_date is None or policy.end_date > today:
+        raise HTTPException(status_code=400, detail="Für diese Police ist keine Vertragsprüfung fällig.")
+
+    old_end_date = policy.end_date
+    if decision == "extend":
+        policy.end_date = add_months(old_end_date, 12)
+        action = "Vertrag um ein Jahr verlängert"
+        changes = {
+            "Vertragsende": {
+                "alt": audit_value(old_end_date),
+                "neu": audit_value(policy.end_date),
+            }
+        }
+    else:
+        action = "Vertrag als bestehend bestätigt"
+        changes = {
+            "Vertragsprüfung": {
+                "alt": "Ausstehend",
+                "neu": "Besteht weiter",
+            }
+        }
+    policy.contract_reviewed_end_date = old_end_date
+    log_policy_change(db, policy, current_user, action, changes)
+    db.commit()
+    remaining_policies = [
+        due_policy
+        for due_policy in due_contract_policies(db, current_user.id)
+        if due_policy.id != policy.id
+    ]
+    return RedirectResponse(
+        "/contract-review" if remaining_policies else "/",
+        status_code=303,
+    )
 
 
 @app.post("/logout")
@@ -2116,6 +2450,12 @@ def change_password(
     db.commit()
     request.session["auth_version"] = current_user.auth_version
     request.session["must_change_password"] = False
+    tutorial = tutorial_path(current_user)
+    if tutorial:
+        return RedirectResponse(tutorial, status_code=303)
+    review_path = contract_review_path(db, current_user)
+    if review_path:
+        return RedirectResponse(review_path, status_code=303)
     return RedirectResponse("/settings?password_changed=1", status_code=303)
 
 
@@ -2619,10 +2959,22 @@ def policies_page(
 ):
     policies = accessible_policies(db, current_user.id)
     cost_shares = user_policy_cost_shares(db, policies, current_user.id)
+    duplicate_pairs = find_duplicate_policy_pairs(policies)
+    duplicate_policy_ids = {
+        policy_id
+        for pair in duplicate_pairs
+        for policy_id in (pair.first.id, pair.second.id)
+    }
     return templates.TemplateResponse(
         request,
         "policies.html",
-        templates_context(request, policies=policies, cost_shares=cost_shares),
+        templates_context(
+            request,
+            policies=policies,
+            cost_shares=cost_shares,
+            duplicate_pairs=duplicate_pairs,
+            duplicate_policy_ids=duplicate_policy_ids,
+        ),
     )
 
 
@@ -2664,7 +3016,8 @@ async def analyze_new_policy_document(
             "document_type": analysis.suggested_type,
             "summary": analysis.summary,
             "document_date": analysis.document_date or date.today().isoformat(),
-            "has_text": not analysis.summary.startswith("Kein lesbarer Text"),
+            "has_text": analysis.ocr_performed and not analysis.summary.startswith("Kein lesbarer Text"),
+            "ocr_performed": analysis.ocr_performed,
         },
         headers={"Cache-Control": "no-store"},
     )
@@ -2678,6 +3031,7 @@ async def create_policy(
     provider_domain: str = Form(""),
     policy_number: str = Form(""),
     category: str = Form(""),
+    custom_category: Annotated[str, Form()] = "",
     premium_amount: Decimal | None = Form(None),
     premium_frequency: str = Form("annual"),
     start_date: date | None = Form(None),
@@ -2693,7 +3047,7 @@ async def create_policy(
     db: Session = Depends(get_db),
 ):
     validate_csrf(request, csrf)
-    selected_category = validate_category(category)
+    selected_category = resolve_category(category, custom_category)
     if premium_frequency not in FREQUENCIES or cancellation_notice_days < 0:
         raise HTTPException(status_code=400, detail="Bitte Beitragsrhythmus und Kündigungsfrist prüfen.")
     if premium_amount is not None and premium_amount < 0:
@@ -2704,6 +3058,11 @@ async def create_policy(
         raise HTTPException(status_code=400, detail="Bitte eine gültige Dokumentart auswählen.")
 
     stored_name, original_name = await store_document(document)
+    manual_review = (
+        document_needs_manual_review(UPLOAD_DIR / stored_name)
+        if stored_name is not None
+        else False
+    )
     policy = Policy(
         owner_id=current_user.id,
         name=name.strip(),
@@ -2737,14 +3096,15 @@ async def create_policy(
                     document_type=document_type,
                     document_date=document_date or date.today(),
                     summary=document_summary.strip() or None,
-                    ocr_confirmed=True,
+                    ocr_confirmed=not manual_review,
+                    ocr_performed=not manual_review,
                 )
             )
             log_policy_change(
                 db,
                 policy,
                 current_user,
-                "Dokument abgelegt",
+                "Dokument zur Prüfung hochgeladen" if manual_review else "Dokument abgelegt",
                 {"Dokument": {"alt": "–", "neu": original_name}},
             )
         db.commit()
@@ -2752,7 +3112,10 @@ async def create_policy(
         db.rollback()
         remove_document(stored_name)
         raise
-    return RedirectResponse("/policies", status_code=303)
+    return RedirectResponse(
+        f"/policies/{policy.id}" if manual_review else "/policies",
+        status_code=303,
+    )
 
 
 @app.get("/policies/{policy_id}")
@@ -2803,6 +3166,11 @@ def policy_detail(
             .order_by(PolicyDocument.uploaded_at.desc(), PolicyDocument.id.desc())
         )
     )
+    duplicate_pairs = [
+        pair
+        for pair in find_duplicate_policy_pairs(accessible_policies(db, current_user.id))
+        if policy.id in {pair.first.id, pair.second.id}
+    ]
     return templates.TemplateResponse(
         request,
         "policy_detail.html",
@@ -2810,6 +3178,7 @@ def policy_detail(
             request,
             policy=policy,
             accesses=accesses,
+            duplicate_pairs=duplicate_pairs,
             current_access=current_access,
             can_edit=can_edit,
             is_owner=policy.owner_id == current_user.id,
@@ -2819,6 +3188,7 @@ def policy_detail(
             pending_documents=pending_documents,
             document_year_groups=group_documents_by_document_date(documents),
             document_types=DOCUMENT_TYPES,
+            frequencies=FREQUENCIES,
             today=date.today().isoformat(),
         ),
     )
@@ -3164,6 +3534,7 @@ async def update_policy(
     provider_domain: str = Form(""),
     policy_number: str = Form(""),
     category: str = Form(""),
+    custom_category: Annotated[str, Form()] = "",
     premium_amount: Decimal | None = Form(None),
     premium_frequency: str = Form("annual"),
     start_date: date | None = Form(None),
@@ -3176,7 +3547,7 @@ async def update_policy(
 ):
     validate_csrf(request, csrf)
     policy = get_policy(db, policy_id, current_user.id, write=True)
-    selected_category = validate_category(category, legacy_category=policy.category)
+    selected_category = resolve_category(category, custom_category)
     if premium_frequency not in FREQUENCIES or cancellation_notice_days < 0:
         raise HTTPException(status_code=400, detail="Bitte Beitragsrhythmus und Kündigungsfrist prüfen.")
     if premium_amount is not None and premium_amount < 0:
@@ -3257,8 +3628,9 @@ async def add_policy_document(
         original_name=original_name,
         document_type=analysis.suggested_type,
         document_date=date.today(),
-        summary=analysis.summary,
+        summary=analysis.summary or None,
         ocr_confirmed=False,
+        ocr_performed=analysis.ocr_performed,
     )
     db.add(archive_record)
     log_policy_change(
@@ -3280,6 +3652,37 @@ async def add_policy_document(
     return RedirectResponse(f"/policies/{policy_id}", status_code=303)
 
 
+def apply_premium_adjustment(
+    policy: Policy,
+    document_type: str,
+    new_premium_amount: Decimal | None,
+    new_premium_frequency: str,
+) -> dict[str, dict[str, str]]:
+    if document_type != NEW_PREMIUM_DOCUMENT_TYPE:
+        return {}
+    if new_premium_amount is not None and new_premium_amount < 0:
+        raise HTTPException(status_code=400, detail="Der neue Beitrag darf nicht negativ sein.")
+    if new_premium_frequency and new_premium_frequency not in FREQUENCIES:
+        raise HTTPException(status_code=400, detail="Bitte einen gültigen Beitragsrhythmus wählen.")
+
+    changes = {}
+    if new_premium_amount is not None and policy.premium_amount != new_premium_amount:
+        old_amount = policy.premium_amount
+        policy.premium_amount = new_premium_amount
+        changes["Beitrag"] = {
+            "alt": audit_value(old_amount),
+            "neu": audit_value(policy.premium_amount),
+        }
+    if new_premium_frequency and policy.premium_frequency != new_premium_frequency:
+        old_frequency = policy.premium_frequency
+        policy.premium_frequency = new_premium_frequency
+        changes["Beitragsrhythmus"] = {
+            "alt": audit_value(old_frequency),
+            "neu": audit_value(policy.premium_frequency),
+        }
+    return changes
+
+
 @app.post("/policies/{policy_id}/documents/{document_id}/confirm")
 def confirm_ocr_document(
     policy_id: int,
@@ -3288,6 +3691,8 @@ def confirm_ocr_document(
     document_type: str = Form(...),
     document_date: date = Form(...),
     summary: str = Form(default="", max_length=600),
+    new_premium_amount: Annotated[Decimal | None, Form()] = None,
+    new_premium_frequency: Annotated[str, Form()] = "",
     csrf: str = Form(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -3307,27 +3712,119 @@ def confirm_ocr_document(
         raise HTTPException(status_code=400, detail="Bitte eine Dokumentart aus der Auswahlliste wählen.")
     if len(summary) > 600:
         raise HTTPException(status_code=400, detail="Die Zusammenfassung darf höchstens 600 Zeichen lang sein.")
-
     old_document_type = document.document_type
     old_document_date = document.document_date
     document.document_type = document_type
     document.document_date = document_date
     document.summary = summary.strip() or None
     document.ocr_confirmed = True
-    log_policy_change(
-        db,
-        policy,
-        current_user,
-        "Dokument abgelegt",
-        {
-            "Dokument": {"alt": "Prüfung ausstehend", "neu": document.original_name},
-            "Dokumentart": {"alt": old_document_type, "neu": document_type},
-            "Dokumentdatum": {
-                "alt": audit_value(old_document_date),
-                "neu": audit_value(document_date),
-            },
+    changes = {
+        "Dokument": {"alt": "Prüfung ausstehend", "neu": document.original_name},
+        "Dokumentart": {"alt": old_document_type, "neu": document_type},
+        "Dokumentdatum": {
+            "alt": audit_value(old_document_date),
+            "neu": audit_value(document_date),
         },
+    }
+    changes.update(
+        apply_premium_adjustment(
+            policy,
+            document_type,
+            new_premium_amount,
+            new_premium_frequency,
+        )
     )
+    log_policy_change(db, policy, current_user, "Dokument abgelegt", changes)
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+    return RedirectResponse(f"/policies/{policy_id}", status_code=303)
+
+
+def get_confirmed_policy_document(db: Session, policy_id: int, document_id: int) -> PolicyDocument:
+    document = db.scalar(
+        select(PolicyDocument).where(
+            PolicyDocument.id == document_id,
+            PolicyDocument.policy_id == policy_id,
+            PolicyDocument.ocr_confirmed.is_(True),
+        )
+    )
+    if document is None:
+        raise HTTPException(status_code=404, detail="Bestätigtes Dokument nicht gefunden.")
+    return document
+
+
+@app.get("/policies/{policy_id}/documents/{document_id}/edit")
+def edit_policy_document_page(
+    policy_id: int,
+    document_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    policy = get_policy(db, policy_id, current_user.id, write=True)
+    document = get_confirmed_policy_document(db, policy_id, document_id)
+    return templates.TemplateResponse(
+        request,
+        "document_edit.html",
+        templates_context(
+            request,
+            policy=policy,
+            document=document,
+            document_types=DOCUMENT_TYPES,
+            frequencies=FREQUENCIES,
+        ),
+    )
+
+
+@app.post("/policies/{policy_id}/documents/{document_id}/edit")
+def update_policy_document_details(
+    policy_id: int,
+    document_id: int,
+    request: Request,
+    document_type: str = Form(...),
+    document_date: date = Form(...),
+    summary: Annotated[str, Form(max_length=600)] = "",
+    new_premium_amount: Annotated[Decimal | None, Form()] = None,
+    new_premium_frequency: Annotated[str, Form()] = "",
+    csrf: str = Form(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    validate_csrf(request, csrf)
+    policy = get_policy(db, policy_id, current_user.id, write=True)
+    document = get_confirmed_policy_document(db, policy_id, document_id)
+    if document_type not in DOCUMENT_TYPES:
+        raise HTTPException(status_code=400, detail="Bitte eine Dokumentart aus der Auswahlliste wählen.")
+    if len(summary) > 600:
+        raise HTTPException(status_code=400, detail="Die Zusammenfassung darf höchstens 600 Zeichen lang sein.")
+
+    normalized_summary = summary.strip() or None
+    premium_changes = apply_premium_adjustment(
+        policy,
+        document_type,
+        new_premium_amount,
+        new_premium_frequency,
+    )
+    changes = {
+        "Dokumentart": {"alt": document.document_type, "neu": document_type},
+        "Dokumentdatum": {
+            "alt": audit_value(document.document_date),
+            "neu": audit_value(document_date),
+        },
+    }
+    if document.summary != normalized_summary:
+        changes["Zusammenfassung"] = {
+            "alt": "Vorhanden" if document.summary else "–",
+            "neu": "Aktualisiert" if normalized_summary else "Entfernt",
+        }
+    changes.update(premium_changes)
+    document.document_type = document_type
+    document.document_date = document_date
+    document.summary = normalized_summary
+    log_policy_change(db, policy, current_user, "Dokumentdetails geändert", changes)
     try:
         db.commit()
     except SQLAlchemyError:
@@ -3375,6 +3872,7 @@ def preview_policy_document(
             original_name=document.original_name,
             document_date=document.document_date,
             summary=document.summary,
+            ocr_performed=document.ocr_performed,
             file_url=f"/policies/{policy_id}/documents/{document_id}/file",
             mime_type=document_mime_type(document.document_name),
         ),

@@ -9,11 +9,11 @@
     {% if not policy %}
       <section class="full-width ocr-upload-panel">
         <h2>Police aus Dokument erfassen</h2>
-        <p class="muted">Lade den Vertrag hoch. Die lokale OCR liest mögliche Vertragsdaten aus und trägt Vorschläge zum Prüfen in das Formular ein.</p>
+        <p class="muted">Lade den Vertrag hoch. Die lokale OCR liest mögliche Vertragsdaten aus und trägt Vorschläge zum Prüfen in das Formular ein. PDFs mit mehr als 20 Seiten werden ohne OCR zur manuellen Prüfung übernommen.</p>
         <label class="file-field">Vertragsdokument (PDF/JPEG/PNG, max. 15 MB)
           <input type="file" id="new-policy-document" name="document" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg">
         </label>
-        <button class="button button-muted" id="analyze-policy-document" type="button" data-analyze-url="/policies/new/analyze">Dokument hochladen & per OCR auslesen</button>
+        <button class="button button-muted" id="analyze-policy-document" type="button" data-analyze-url="/policies/new/analyze">Dokument hochladen & prüfen</button>
         <p class="form-hint ocr-status" id="policy-ocr-status" role="status" aria-live="polite">
           <span class="ocr-status-icon" aria-hidden="true">✓</span>
           <span class="ocr-status-message"></span>
@@ -27,7 +27,7 @@
             </select>
           </label>
           <label>Dokumentdatum<input type="date" name="document_date" id="policy-document-date" value="{{ today }}"></label>
-          <label class="full-width">OCR-Zusammenfassung (bearbeitbar)
+          <label class="full-width">Zusammenfassung (bearbeitbar)
             <textarea name="document_summary" id="policy-document-summary" rows="3" maxlength="600"></textarea>
           </label>
         </div>
@@ -37,15 +37,20 @@
     <label>Versicherer *<input name="provider" required maxlength="160" value="{{ policy.provider if policy else '' }}" placeholder="Name der Versicherung"></label>
     <label>Domain des Versicherers<input type="text" name="provider_domain" inputmode="url" autocomplete="url" maxlength="255" value="{{ policy.provider_domain if policy and policy.provider_domain else '' }}" placeholder="z. B. beispiel.de"></label>
     <label>Versicherungsart
-      <select name="category">
+      <select name="category" data-category-select>
         <option value="">Bitte auswählen</option>
         {% if policy and policy.category and policy.category not in categories %}
-          <option value="{{ policy.category }}" selected>{{ policy.category }} (bisherige Kategorie)</option>
+        <option value="{{ policy.category }}" selected>{{ policy.category }} (eigene Kategorie)</option>
         {% endif %}
         {% for category in categories %}
-          <option value="{{ category }}" {% if policy and policy.category == category %}selected{% endif %}>{{ category }}</option>
+        <option value="{{ category }}" {% if policy and policy.category == category %}selected{% endif %}>{{ category }}</option>
         {% endfor %}
+        <option value="__custom__">Eigene Kategorie anlegen…</option>
       </select>
+    </label>
+    <label class="full-width" data-custom-category-field>Eigene Versicherungsart
+      <input name="custom_category" maxlength="100" value="{{ policy.category if policy and policy.category not in categories else '' }}" placeholder="Eigenen Namen eingeben">
+      <small class="muted">Wird verwendet, wenn oben „Eigene Kategorie anlegen…“ gewählt ist.</small>
     </label>
     <label>Versicherungsnummer<input name="policy_number" maxlength="120" value="{{ policy.policy_number if policy else '' }}"></label>
     <label>Beitrag (€)<input type="number" name="premium_amount" min="0" step="0.01" value="{{ policy.premium_amount if policy and policy.premium_amount is not none else '' }}"></label>

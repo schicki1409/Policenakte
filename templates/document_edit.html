@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Dokumentdetails bearbeiten · Policenakte{% endblock %}
+{% block workspace_back %}<a class="button button-muted" href="/policies/{{ policy.id }}">Zurück zur Police</a>{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Vertragsakte</p><h1>Dokumentdetails bearbeiten</h1><p class="muted">{{ document.original_name }} · <a href="/policies/{{ policy.id }}/documents/{{ document.id }}/preview">Dokument ansehen</a></p></div>
+</div>
+<form class="panel form-panel document-edit-form" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">
+  <div class="form-grid">
+    <label>Dokumentart
+      <select name="document_type" data-document-type required>
+        {% for document_type in document_types %}
+        <option value="{{ document_type }}" {% if document.document_type == document_type %}selected{% endif %}>{{ document_type }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Datum des Dokuments<input type="date" name="document_date" value="{{ document.document_date.isoformat() }}" required></label>
+    <label class="full-width">Zusammenfassung (bearbeitbar)
+      <textarea name="summary" rows="4" maxlength="600">{{ document.summary or "" }}</textarea>
+    </label>
+    <div class="full-width premium-adjustment" data-premium-adjustment>
+      <p class="form-hint">Bei „Neue Beitragsrechnung“ kannst du den aktuellen Beitrag und Rhythmus für das Folgejahr frei anpassen. Der Vertragsbeginn bleibt unverändert.</p>
+      <div class="form-grid">
+        <label>Neuer Beitrag (€)<input type="number" name="new_premium_amount" min="0" step="0.01" placeholder="{{ policy.premium_amount if policy.premium_amount is not none else '' }}"></label>
+        <label>Neuer Rhythmus
+          <select name="new_premium_frequency">
+            <option value="">Nicht ändern</option>
+            {% for value, label in frequencies.items() %}
+            <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+    </div>
+  </div>
+  <div class="form-actions"><a class="button button-muted" href="/policies/{{ policy.id }}">Abbrechen</a><button class="button" type="submit">Änderungen speichern</button></div>
+</form>
+{% endblock %}

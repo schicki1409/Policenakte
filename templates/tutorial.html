@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Tutorial · Policenakte{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">{% if first_tutorial %}Willkommen{% else %}Neue Funktionen{% endif %}</p>
+    <h1>{% if first_tutorial %}So funktioniert Policenakte{% else %}Das ist neu{% endif %}</h1>
+    <p class="muted">Nimm dir einen Moment für die wichtigsten Funktionen. Bei neuen Funktionen zeigt dir die App das Tutorial nach dem nächsten Login wieder.</p>
+  </div>
+</div>
+<section class="panel">
+  <ol class="tutorial-steps">
+    {% for step in tutorial_steps %}
+    <li>
+      <h2>{{ step.title }}</h2>
+      <p>{{ step.text }}</p>
+      {% if step.link %}<a class="button button-muted" href="{{ step.link }}">{{ step.link_label }}</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% if not tutorial_steps %}<p class="muted">Es sind keine neuen Tutorial-Schritte vorhanden.</p>{% endif %}
+  <form method="post" action="/tutorial/complete" class="tutorial-complete">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <button class="button" type="submit">Tutorial abschließen</button>
+  </form>
+</section>
+{% endblock %}

@@ -11,9 +11,9 @@
 </div>
 {% if summary %}
   <section class="panel">
-    <h2>Lokale OCR-Zusammenfassung</h2>
+    <h2>{{ "Lokale OCR-Zusammenfassung" if ocr_performed else "Manuelle Zusammenfassung" }}</h2>
     <p>{{ summary }}</p>
-    <p class="form-hint">Automatisch aus erkannten Textstellen erstellt. Bitte wichtige Angaben im Originaldokument prüfen.</p>
+    <p class="form-hint">{% if ocr_performed %}Automatisch aus erkannten Textstellen erstellt.{% else %}Manuell eingegeben.{% endif %} Bitte wichtige Angaben im Originaldokument prüfen.</p>
   </section>
 {% endif %}
 <section class="panel preview-panel">

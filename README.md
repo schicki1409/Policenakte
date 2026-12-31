@@ -19,13 +19,17 @@ Die App-Version wird in `app.py` gepflegt und im Footer sowie in den FastAPI-Met
 **MVP**
 
 - Policen mit Anbieter, optionaler Versicherer-Domain, Versicherungsart, Versicherungsnummer, Beitrag und Vertragsdaten erfassen; das Anbieter-Icon wird als Favicon von dieser Domain geladen
+- Duplikatwarnung in Policenliste und Detailansicht bei gleicher normalisierter Versicherungsnummer, gleicher Versicherungsart oder, falls Nummern fehlen, gleichem Versicherer, Name und Vertragsbeginn
 - Kündigungsdatum aus Vertragsende minus Kündigungsfrist berechnen
+- Beim nächsten Login werden eigene Policen mit erreichtem oder überschrittenem Vertragsende aktiv zur Bestätigung oder einjährigen Verlängerung abgefragt
 - Fristen der kommenden 90 Tage auf dem Dashboard zeigen
 - monatliche Kalenderansicht mit den nächsten fünf Beitragsfälligkeiten
 - Wiederkehrende Beiträge auf Jahreswerte hochrechnen; einmalige Beiträge sind ausgeschlossen
 - mehrere PDF-, PNG- und JPEG-Unterlagen mit Dokumentart und Datum pro Police chronologisch ablegen und intern vorschauen
 - Dokumente in der Vertragsakte anhand des selbst gewählten Dokumentdatums nach Jahr und Monat gliedern
-- Uploads lokal per OCR auslesen, Zusammenfassung und Dokumentart vorschlagen und erst nach Bestätigung ablegen
+- Uploads lokal per OCR auslesen (PDF bis 20 Seiten; größere PDFs ohne OCR zur manuellen Prüfung), Zusammenfassung und Dokumentart vorschlagen und erst nach Bestätigung ablegen
+- Dokumentart, Datum und Zusammenfassung bereits abgelegter Dokumente nachträglich bearbeiten
+- Bei der Dokumentart „Neue Beitragsrechnung“ können der aktuelle Beitrag und Rhythmus frei angepasst werden; der Vertragsbeginn bleibt unverändert
 - Beim Anlegen einer Police Vertragsdaten per lokalem OCR auslesen, Formularfelder vorschlagen, bekannte Versicherer-Domains ergänzen und den geprüften Upload direkt der neuen Vertragsakte zuordnen
 - Familienübersicht für eigene und ausdrücklich freigegebene Policen mit Kostenanteilen pro beteiligtem Benutzerkonto
 - Kostenübersicht nach Versicherungsart und Versicherer; sie berücksichtigt den eigenen Anteil an geteilten Policen
@@ -50,7 +54,7 @@ Die App-Version wird in `app.py` gepflegt und im Footer sowie in den FastAPI-Met
 - Kostenanteile pro geteilter Police prozentual festlegen; der Eigentümer trägt den verbleibenden Anteil
 - Gemeinsame Policen nach den verknüpften Benutzerkonten und deren Kostenanteilen überblicken
 
-Die Auswahlliste der Versicherungsarten orientiert sich an [Versipedia – Alle Versicherungskategorien](https://versipedia.de/versicherungen); vorhandene eigene Kategorien bleiben beim Bearbeiten erhalten.
+Die Versicherungsart kann aus einer Dropdown-Liste gewählt oder als eigene Kategorie angelegt werden.
 
 **Bewusste Grenzen des Prototyps**
 
@@ -119,7 +123,7 @@ Policen sind jeweils einem Eigentümerkonto zugeordnet. Der Eigentümer kann ein
 
 Passwörter werden mit bcrypt gehasht und niemals im Klartext gespeichert. E-Mail-Adressen werden validiert und für die Verifizierung verwendet.
 
-Die Dokumentablage akzeptiert maximal 15 MB pro PDF/JPEG/PNG und prüft Dateiendung sowie Dateisignatur. Die OCR unterstützt PDF-Dateien mit bis zu 20 Seiten. Dokumente werden mit zufälligen Dateinamen gespeichert und innerhalb der App inline angezeigt, nicht als Download angeboten.
+Die Dokumentablage akzeptiert maximal 15 MB pro PDF/JPEG/PNG und prüft Dateiendung sowie Dateisignatur. Die OCR unterstützt PDF-Dateien mit bis zu 20 Seiten; größere PDFs werden ohne OCR als manuelle Prüfung abgelegt. Dokumente werden mit zufälligen Dateinamen gespeichert und innerhalb der App inline angezeigt, nicht als Download angeboten.
 
 Die OCR-Auswertung läuft lokal im App-Container mit Tesseract; Dokumente oder erkannte Texte werden nicht an externe Dienste übertragen. Die Zusammenfassung ist ein begrenzter Auszug erkannter Textstellen, die vorgeschlagene Dokumentart basiert auf lokalen Schlüsselwortregeln. Beides kann fehlerhaft sein und muss vor dem Ablegen geprüft werden. Rohes OCR-Transkript wird nicht gespeichert; nur die bestätigte Zusammenfassung bleibt beim Dokument.
 
@@ -131,6 +135,10 @@ Stoppen: `docker compose down`. Das löscht Container, aber nicht die Daten-Volu
 2. Import und getesteter Restore-Ablauf für Police-Exporte
 3. Anbieter-Kontaktdaten
 4. PostgreSQL-Migrationen und erweiterte Tests der Web-Routen
+
+## Tutorial und neue Funktionen
+
+Das Tutorial wird pro Benutzer über `users.tutorial_version` gespeichert und nach der ersten Anmeldung angezeigt. Bei neuen Funktionen `TUTORIAL_VERSION` in `app.py` erhöhen und die neuen Schritte in `TUTORIAL_STEPS` mit der passenden Version ergänzen. Benutzer sehen dann nur die Schritte, die seit ihrer letzten Tutorial-Version neu sind.
 
 ## Entwicklung und Tests
 

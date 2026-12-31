@@ -5,19 +5,37 @@
   <div><p class="eyebrow">Verträge</p><h1>Alle Policen</h1></div>
   <a class="button" href="/policies/new">+ Police hinzufügen</a>
 </div>
+{% if duplicate_pairs %}
+<section class="panel notice-info">
+  <h2>Mögliche Duplikate und ähnliche Versicherungen</h2>
+  <p>Die folgenden Policen haben möglicherweise dieselbe Versicherungsnummer, gleiche Vertragsmerkmale oder dieselbe Versicherungsart. Bitte prüfe sie, bevor du eine löschst.</p>
+  <ul>
+    {% for pair in duplicate_pairs %}
+    <li><a href="/policies/{{ pair.first.id }}">{{ pair.first.name }}</a> und <a href="/policies/{{ pair.second.id }}">{{ pair.second.name }}</a> <span class="tag">{{ pair.reason }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 <section class="panel">
   {% if policies %}
+  <div class="policy-search">
+    <label for="policy-search">Policen durchsuchen</label>
+    <input id="policy-search" type="search" placeholder="z. B. HUK24, Haftpflicht oder Vertragsnummer" autocomplete="off" aria-controls="policy-table">
+    <p class="form-hint" id="policy-search-status" aria-live="polite">{{ policies|length }} Policen</p>
+  </div>
   <div class="table-wrap">
-    <table>
+    <table id="policy-table">
       <thead><tr><th>Police</th><th>Versicherer</th><th>Dein Beitrag</th><th>Vertragsende</th></tr></thead>
       <tbody>{% for policy in policies %}
-        <tr>
+        <tr data-policy-search="{{ [policy.provider_domain or '', policy.policy_number, policy.notes]|join(' ') }}" {% if policy.id in duplicate_policy_ids %}class="duplicate-policy"{% endif %}>
           <td><a href="/policies/{{ policy.id }}">{{ policy.name }}</a><small class="subline">{{ policy.category or "–" }}</small></td>
           <td><span class="provider-name"><span class="provider-icon" aria-hidden="true"><span>🛡</span>{% if policy.provider_domain %}<img src="https://{{ policy.provider_domain }}/favicon.ico" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</span>{{ policy.provider }}</span></td>
           <td>{{ cost_shares[policy.id].premium_amount|eur if cost_shares[policy.id].premium_amount is not none else "–" }}<small class="subline">{{ {"monthly":"monatlich","quarterly":"vierteljährlich","semiannual":"halbjährlich","annual":"jährlich","once":"einmalig"}.get(policy.premium_frequency, "") }}</small>{% if cost_shares[policy.id].percentage < 100 %}<small class="subline">Dein Anteil: {{ cost_shares[policy.id].percentage }} %</small>{% endif %}</td>
           <td>{{ policy.end_date|date_de }}</td>
         </tr>
-      {% endfor %}</tbody>
+      {% endfor %}
+      <tr data-policy-search-empty hidden><td colspan="4" class="empty-state">Keine passenden Policen gefunden.</td></tr>
+      </tbody>
     </table>
   </div>
   {% else %}<p class="empty-state">Noch keine Policen erfasst.</p>{% endif %}

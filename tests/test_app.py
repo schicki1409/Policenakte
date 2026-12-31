@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import zipfile
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -36,6 +36,13 @@ from app import (
     app,
     add_security_headers,
     cancellation_date,
+    contract_review_page,
+    tutorial_page,
+    complete_tutorial,
+    TUTORIAL_VERSION,
+    TUTORIAL_STEPS,
+    due_contract_policies,
+    review_contract,
     confirm_ocr_document,
     change_password,
     create_local_user,
@@ -43,6 +50,8 @@ from app import (
     create_policy,
     delete_policy,
     delete_policy_document,
+    edit_policy_document_page,
+    update_policy_document_details,
     change_history,
     document_mime_type,
     extract_document_text,
@@ -54,6 +63,9 @@ from app import (
     find_user_for_login,
     get_current_user,
     family_overview,
+    find_duplicate_policy_pairs,
+    normalize_duplicate_value,
+    policies_page,
     get_policy,
     delete_policy_share,
     group_documents_by_document_date,
@@ -71,6 +83,7 @@ from app import (
     suggest_document_type,
     summarize_ocr_text,
     validate_category,
+    resolve_category,
     validate_provider_domain,
     validate_share_percentage,
     update_policy_share,
@@ -112,15 +125,78 @@ class PolicyCalculationsTest(unittest.TestCase):
     def test_category_accepts_a_listed_insurance_type(self):
         self.assertEqual(validate_category("Hausratversicherung"), "Hausratversicherung")
 
-    def test_category_rejects_unknown_new_values(self):
+    def test_category_accepts_custom_insurance_type(self):
+        self.assertEqual(validate_category("  Eigene Versicherung  "), "Eigene Versicherung")
+        self.assertEqual(resolve_category("__custom__", "  Eigene Versicherung  "), "Eigene Versicherung")
         with self.assertRaises(HTTPException):
-            validate_category("Unbekannte Versicherung")
+            resolve_category("__custom__", " ")
 
-    def test_category_preserves_existing_custom_value_when_editing(self):
-        self.assertEqual(
-            validate_category("Alte eigene Kategorie", legacy_category="Alte eigene Kategorie"),
-            "Alte eigene Kategorie",
+    def test_category_rejects_too_long_custom_value(self):
+        with self.assertRaises(HTTPException):
+            validate_category("x" * 101)
+
+    def test_duplicate_detection_normalizes_provider_and_policy_number(self):
+        self.assertEqual(normalize_duplicate_value(" HÜ-K 123 "), "huk123")
+        first = self.make_policy(
+            name="Erste Police",
+            provider=" HUK-Coburg ",
+            policy_number=" AB-123 ",
         )
+        second = self.make_policy(
+            name="Zweite Police",
+            provider="huk coburg",
+            policy_number="ab123",
+        )
+        pairs = find_duplicate_policy_pairs([first, second])
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(pairs[0].reason, "Gleiche Versicherungsnummer")
+
+        different = self.make_policy(
+            name="Andere Police",
+            provider="HUK Coburg",
+            policy_number="XY-999",
+        )
+        self.assertEqual(find_duplicate_policy_pairs([first, different]), [])
+
+    def test_duplicate_detection_uses_name_and_start_date_only_without_numbers(self):
+        first = self.make_policy(
+            name="Hausrat",
+            provider="Beispiel",
+            policy_number="",
+            start_date=date(2026, 1, 1),
+        )
+        second = self.make_policy(
+            name=" hausrat ",
+            provider=" beispiel ",
+            policy_number="123",
+            start_date=date(2026, 1, 1),
+        )
+        pairs = find_duplicate_policy_pairs([first, second])
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(pairs[0].reason, "Gleicher Name und Vertragsbeginn")
+
+        second.start_date = date(2026, 2, 1)
+        self.assertEqual(find_duplicate_policy_pairs([first, second]), [])
+
+    def test_duplicate_detection_marks_same_category_with_aliases(self):
+        first = self.make_policy(
+            name="Hausrat eins",
+            provider="Versicherer A",
+            policy_number="1",
+            category="Hausratversicherung",
+        )
+        second = self.make_policy(
+            name="Hausrat zwei",
+            provider="Versicherer B",
+            policy_number="2",
+            category="Hausrat",
+        )
+        pairs = find_duplicate_policy_pairs([first, second])
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(pairs[0].reason, "Gleiche Versicherungsart")
+
+        second.category = "Kfz-Versicherung"
+        self.assertEqual(find_duplicate_policy_pairs([first, second]), [])
 
     def test_provider_domain_normalizes_url_and_accepts_empty_value(self):
         self.assertEqual(validate_provider_domain(" HTTPS://www.Beispiel.de/ "), "www.beispiel.de")
@@ -356,6 +432,10 @@ class DocumentOcrTest(unittest.TestCase):
             "Beitragsrechnung",
         )
         self.assertEqual(
+            suggest_document_type("Neue Beitragsrechnung für das Folgejahr"),
+            "Neue Beitragsrechnung",
+        )
+        self.assertEqual(
             suggest_document_type("Wir bestätigen die Kündigung Ihres Vertrages."),
             "Kündigung",
         )
@@ -461,6 +541,40 @@ class DocumentOcrTest(unittest.TestCase):
                 self.assertEqual(pending.summary, "Geprüfte Zusammenfassung.")
                 archive_page = policy_detail(policy.id, request, current_user=user, db=db)
                 self.assertIn(b">2026</h3>", archive_page.body)
+                self.assertIn(f"/policies/{policy.id}/documents/{pending.id}/edit".encode(), archive_page.body)
+
+                edit_page = edit_policy_document_page(
+                    policy.id,
+                    pending.id,
+                    self.make_request(f"/policies/{policy.id}/documents/{pending.id}/edit"),
+                    current_user=user,
+                    db=db,
+                )
+                self.assertIn(b"Dokumentdetails bearbeiten", edit_page.body)
+                response = update_policy_document_details(
+                    policy.id,
+                    pending.id,
+                    self.make_request(f"/policies/{policy.id}/documents/{pending.id}/edit"),
+                    document_type="Zahlungsnachweis",
+                    document_date=date(2026, 12, 2),
+                    summary="Nachträglich geändert.",
+                    csrf="csrf",
+                    current_user=user,
+                    db=db,
+                )
+                self.assertEqual(response.status_code, 303)
+                db.refresh(pending)
+                self.assertEqual(pending.document_type, "Zahlungsnachweis")
+                self.assertEqual(pending.document_date, date(2026, 12, 2))
+                self.assertEqual(pending.summary, "Nachträglich geändert.")
+                self.assertTrue(pending.ocr_confirmed)
+                change = db.scalar(
+                    select(PolicyChange).where(
+                        PolicyChange.policy_id == policy.id,
+                        PolicyChange.action == "Dokumentdetails geändert",
+                    )
+                )
+                self.assertNotIn("Nachträglich geändert.", str(change.changes))
         engine.dispose()
 
     def test_failed_ocr_removes_uploaded_file(self):
@@ -500,6 +614,60 @@ class DocumentOcrTest(unittest.TestCase):
                 self.assertEqual(error.exception.status_code, 400)
                 self.assertEqual(list(Path(upload_dir).iterdir()), [])
                 self.assertEqual(db.query(PolicyDocument).count(), 0)
+        engine.dispose()
+
+    def test_large_pdf_is_saved_for_manual_review_without_ocr(self):
+        class FakePdf:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def __len__(self):
+                return 21
+
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        with tempfile.TemporaryDirectory() as upload_dir, Session(engine, expire_on_commit=False) as db:
+            user = User(email="owner@example.com", password_hash="hash", role="user", is_verified=True)
+            db.add(user)
+            db.flush()
+            policy = Policy(
+                owner_id=user.id,
+                name="Home",
+                provider="Test",
+                premium_amount=Decimal("100"),
+                premium_frequency="annual",
+                cancellation_notice_days=30,
+            )
+            db.add(policy)
+            db.commit()
+            upload = UploadFile(filename="large.pdf", file=BytesIO(b"%PDF-large"))
+
+            with patch("app.UPLOAD_DIR", Path(upload_dir)), patch(
+                "app.pdfium.PdfDocument", return_value=FakePdf()
+            ):
+                response = asyncio.run(
+                    add_policy_document(
+                        policy.id,
+                        self.make_request(f"/policies/{policy.id}/documents"),
+                        csrf="csrf",
+                        document=upload,
+                        current_user=user,
+                        db=db,
+                    )
+                )
+
+            self.assertEqual(response.status_code, 303)
+            pending = db.query(PolicyDocument).one()
+            self.assertFalse(pending.ocr_confirmed)
+            self.assertFalse(pending.ocr_performed)
+            self.assertIsNone(pending.summary)
+            self.assertEqual(pending.document_type, "Sonstiges")
+            self.assertEqual(len(list(Path(upload_dir).iterdir())), 1)
+            review_page = policy_detail(policy.id, self.make_request(f"/policies/{policy.id}"), current_user=user, db=db)
+            self.assertIn("Manuelle Prüfung".encode(), review_page.body)
         engine.dispose()
 
 
@@ -547,8 +715,19 @@ class NewPolicyOcrTest(unittest.TestCase):
             current_user=User(email="owner@example.com"),
         )
         self.assertIn(b"analyze-policy-document", response.body)
-        self.assertIn(b"Dokument hochladen & per OCR auslesen", response.body)
+        self.assertIn(b"Dokument hochladen & pr\xc3\xbcfen", response.body)
         self.assertIn(b"ocr-status-icon", response.body)
+
+    def test_new_policy_form_allows_custom_categories(self):
+        response = new_policy_page(
+            self.make_request("/policies/new", method="GET"),
+            current_user=User(email="owner@example.com"),
+        )
+        self.assertIn(b'<select name="category" data-category-select>', response.body)
+        self.assertIn(b'value="__custom__"', response.body)
+        self.assertIn(b'name="custom_category"', response.body)
+        self.assertIn(b'maxlength="100"', response.body)
+        self.assertIn(b"Risikolebensversicherung", response.body)
 
     def test_analysis_endpoint_returns_suggestions_and_removes_temporary_file(self):
         user = User(email="owner@example.com")
@@ -975,6 +1154,33 @@ class FamilyCostAuditTest(unittest.TestCase):
             }
         )
 
+    def test_duplicate_warning_is_shown_in_policy_list_and_detail(self):
+        self.shared_policy.policy_number = "ABC-123"
+        duplicate = Policy(
+            owner_id=self.owner.id,
+            name="Doppelte Police",
+            provider=self.shared_policy.provider,
+            category=self.shared_policy.category,
+            policy_number="abc123",
+            premium_amount=Decimal("120.00"),
+            premium_frequency="annual",
+            cancellation_notice_days=90,
+        )
+        self.db.add(duplicate)
+        self.db.commit()
+
+        request = self.make_request("/policies", self.owner)
+        page = policies_page(request, current_user=self.owner, db=self.db)
+        self.assertIn("Mögliche Duplikate und ähnliche Versicherungen".encode(), page.body)
+        self.assertIn(b"Doppelte Police", page.body)
+        self.assertIn("Gleiche Versicherungsart".encode(), page.body)
+        self.assertIn(b'class="duplicate-policy"', page.body)
+
+        detail = policy_detail(self.shared_policy.id, request, current_user=self.owner, db=self.db)
+        self.assertIn("Mögliche Duplikate und ähnliche Versicherungen".encode(), detail.body)
+        self.assertIn(b"Doppelte Police", detail.body)
+        self.assertIn("Gleiche Versicherungsart".encode(), detail.body)
+
     def test_family_and_cost_views_only_include_accessible_policies(self):
         request = self.make_request("/family", self.member)
         family_page = family_overview(request, current_user=self.member, db=self.db)
@@ -1072,6 +1278,48 @@ class FamilyCostAuditTest(unittest.TestCase):
                 db=self.db,
             )
         self.assertEqual(error.exception.status_code, 404)
+
+    def test_new_premium_invoice_updates_current_premium_only(self):
+        self.shared_policy.start_date = date(2026, 1, 1)
+        self.db.commit()
+        pending = PolicyDocument(
+            policy_id=self.shared_policy.id,
+            document_name="new-invoice.pdf",
+            original_name="new-invoice.pdf",
+            document_type="Beitragsrechnung",
+            document_date=date(2026, 12, 1),
+            summary="Neue Rechnung",
+            ocr_confirmed=False,
+        )
+        self.db.add(pending)
+        self.db.commit()
+
+        response = confirm_ocr_document(
+            self.shared_policy.id,
+            pending.id,
+            self.make_request(f"/policies/{self.shared_policy.id}/documents/{pending.id}/confirm", self.owner, "POST"),
+            document_type="Neue Beitragsrechnung",
+            document_date=date(2026, 12, 1),
+            summary="Angepasst",
+            new_premium_amount=Decimal("150.00"),
+            new_premium_frequency="monthly",
+            csrf="csrf",
+            current_user=self.owner,
+            db=self.db,
+        )
+
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.shared_policy.premium_amount, Decimal("150.00"))
+        self.assertEqual(self.shared_policy.premium_frequency, "monthly")
+        self.assertEqual(self.shared_policy.start_date, date(2026, 1, 1))
+        self.assertEqual(pending.document_type, "Neue Beitragsrechnung")
+        change = self.db.scalar(
+            select(PolicyChange).where(
+                PolicyChange.policy_id == self.shared_policy.id,
+                PolicyChange.action == "Dokument abgelegt",
+            )
+        )
+        self.assertEqual(change.changes["Beitrag"]["neu"], "150.00")
 
     def test_policy_changes_are_logged_without_note_contents_and_survive_deletion(self):
         request = self.make_request(f"/policies/{self.shared_policy.id}/edit", self.owner, "POST")
@@ -1274,6 +1522,7 @@ class NoEmailAdminAuthTest(unittest.TestCase):
             password_hash=hash_password("owner-password"),
             role="user",
             is_verified=True,
+            tutorial_version=TUTORIAL_VERSION,
         )
         self.db.add_all([self.admin, self.owner])
         self.db.commit()
@@ -1346,6 +1595,79 @@ class NoEmailAdminAuthTest(unittest.TestCase):
             db=self.db,
         )
         self.assertEqual(response.headers["location"], "/")
+
+    def test_first_login_shows_tutorial_and_completion_marks_it_seen(self):
+        self.owner.tutorial_version = 0
+        self.db.commit()
+        response = login(
+            self.make_request("/login"),
+            identifier=self.owner.email,
+            password="owner-password",
+            csrf="csrf",
+            db=self.db,
+        )
+        self.assertEqual(response.headers["location"], "/tutorial")
+
+        request = self.make_request("/tutorial")
+        request.session.update(
+            {
+                "user_id": self.owner.id,
+                "user_role": self.owner.role,
+                "user_name": self.owner.full_name,
+                "auth_version": self.owner.auth_version,
+            }
+        )
+        page = tutorial_page(request, current_user=self.owner, db=self.db)
+        self.assertIn("So funktioniert Policenakte".encode(), page.body)
+        self.assertIn(b"Policen anlegen", page.body)
+
+        response = complete_tutorial(request, csrf="csrf", current_user=self.owner, db=self.db)
+        self.assertEqual(self.owner.tutorial_version, TUTORIAL_VERSION)
+        self.assertEqual(response.headers["location"], "/")
+
+        response = login(
+            self.make_request("/login"),
+            identifier=self.owner.email,
+            password="owner-password",
+            csrf="csrf",
+            db=self.db,
+        )
+        self.assertEqual(response.headers["location"], "/")
+
+    def test_new_tutorial_version_shows_only_new_steps(self):
+        self.owner.tutorial_version = TUTORIAL_VERSION
+        self.db.commit()
+        new_step = {
+            "version": TUTORIAL_VERSION + 1,
+            "title": "Neue Duplikatprüfung",
+            "text": "Diese Funktion ist neu.",
+        }
+        with patch("app.TUTORIAL_VERSION", TUTORIAL_VERSION + 1), patch(
+            "app.TUTORIAL_STEPS", (*TUTORIAL_STEPS, new_step)
+        ):
+            response = login(
+                self.make_request("/login"),
+                identifier=self.owner.email,
+                password="owner-password",
+                csrf="csrf",
+                db=self.db,
+            )
+            self.assertEqual(response.headers["location"], "/tutorial")
+            request = self.make_request("/tutorial")
+            request.session.update(
+                {
+                    "user_id": self.owner.id,
+                    "user_role": self.owner.role,
+                    "user_name": self.owner.full_name,
+                    "auth_version": self.owner.auth_version,
+                }
+            )
+            page = tutorial_page(request, current_user=self.owner, db=self.db)
+            self.assertIn(b"Neue Duplikatpr\xc3\xbcfung", page.body)
+            self.assertNotIn(b"Policen anlegen", page.body)
+
+            response = complete_tutorial(request, csrf="csrf", current_user=self.owner, db=self.db)
+            self.assertEqual(self.owner.tutorial_version, TUTORIAL_VERSION + 1)
 
     def test_temporary_password_session_is_limited_to_settings_and_logout(self):
         request = self.make_request("/policies")
@@ -1867,6 +2189,147 @@ class PaymentReminderTest(unittest.TestCase):
                 1,
             )
             self.assertEqual(send.call_count, 2)
+
+
+class ContractReviewTest(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite://")
+        Base.metadata.create_all(self.engine)
+        self.db = Session(self.engine, expire_on_commit=False)
+        self.owner = User(
+            email="owner@example.com",
+            full_name="Policy Owner",
+            password_hash=hash_password("owner-password"),
+            role="user",
+            is_verified=True,
+            tutorial_version=TUTORIAL_VERSION,
+        )
+        self.db.add(self.owner)
+        self.db.flush()
+        self.due_policy = self.make_policy("Fällige Police", date.today() - timedelta(days=1))
+        self.future_policy = self.make_policy("Zukünftige Police", date.today() + timedelta(days=30))
+        self.db.add_all([self.due_policy, self.future_policy])
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def make_policy(self, name, end_date):
+        return Policy(
+            owner_id=self.owner.id,
+            name=name,
+            provider="Test",
+            premium_amount=Decimal("100"),
+            premium_frequency="annual",
+            end_date=end_date,
+            cancellation_notice_days=30,
+        )
+
+    def make_request(self, path, *, method="GET"):
+        return Request(
+            {
+                "type": "http",
+                "http_version": "1.1",
+                "method": method,
+                "scheme": "http",
+                "path": path,
+                "raw_path": path.encode(),
+                "query_string": b"",
+                "headers": [],
+                "client": ("testclient", 50000),
+                "server": ("testserver", 80),
+                "session": {
+                    "csrf_token": "csrf",
+                    "user_id": self.owner.id,
+                    "user_role": self.owner.role,
+                    "user_name": self.owner.full_name,
+                    "auth_version": self.owner.auth_version,
+                },
+            }
+        )
+
+    def test_login_offers_due_contract_and_continue_marks_it_reviewed(self):
+        response = login(
+            self.make_request("/login", method="POST"),
+            identifier=self.owner.email,
+            password="owner-password",
+            csrf="csrf",
+            db=self.db,
+        )
+        self.assertEqual(response.headers["location"], "/contract-review")
+
+        page = contract_review_page(
+            self.make_request("/contract-review"),
+            current_user=self.owner,
+            db=self.db,
+        )
+        self.assertIn(b"F\xc3\xa4llige Police", page.body)
+        self.assertNotIn(b"Zuk\xc3\xbcnftige Police", page.body)
+
+        old_end_date = self.due_policy.end_date
+        response = review_contract(
+            self.due_policy.id,
+            self.make_request(f"/contract-review/{self.due_policy.id}", method="POST"),
+            decision="continue",
+            csrf="csrf",
+            current_user=self.owner,
+            db=self.db,
+        )
+        self.assertEqual(response.headers["location"], "/")
+        self.assertEqual(self.due_policy.end_date, old_end_date)
+        self.assertEqual(self.due_policy.contract_reviewed_end_date, old_end_date)
+        self.assertEqual(due_contract_policies(self.db, self.owner.id), [])
+
+        response = login(
+            self.make_request("/login", method="POST"),
+            identifier=self.owner.email,
+            password="owner-password",
+            csrf="csrf",
+            db=self.db,
+        )
+        self.assertEqual(response.headers["location"], "/")
+
+    def test_extend_contract_moves_end_date_by_one_year(self):
+        old_end_date = self.due_policy.end_date
+        response = review_contract(
+            self.due_policy.id,
+            self.make_request(f"/contract-review/{self.due_policy.id}", method="POST"),
+            decision="extend",
+            csrf="csrf",
+            current_user=self.owner,
+            db=self.db,
+        )
+        self.assertEqual(response.headers["location"], "/")
+        self.assertEqual(self.due_policy.end_date, add_months(old_end_date, 12))
+        self.assertEqual(self.due_policy.contract_reviewed_end_date, old_end_date)
+        change = self.db.scalar(
+            select(PolicyChange).where(
+                PolicyChange.policy_id == self.due_policy.id,
+                PolicyChange.action == "Vertrag um ein Jahr verlängert",
+            )
+        )
+        self.assertEqual(change.changes["Vertragsende"]["neu"], self.due_policy.end_date.strftime("%d.%m.%Y"))
+
+    def test_still_expired_extension_waits_until_next_login(self):
+        self.due_policy.end_date = date.today() - timedelta(days=800)
+        self.db.commit()
+        old_end_date = self.due_policy.end_date
+        response = review_contract(
+            self.due_policy.id,
+            self.make_request(f"/contract-review/{self.due_policy.id}", method="POST"),
+            decision="extend",
+            csrf="csrf",
+            current_user=self.owner,
+            db=self.db,
+        )
+        self.assertEqual(response.headers["location"], "/")
+        self.assertLess(self.due_policy.end_date, date.today())
+        self.assertEqual(self.due_policy.contract_reviewed_end_date, old_end_date)
+        self.assertEqual(
+            [policy.id for policy in due_contract_policies(self.db, self.owner.id)],
+            [self.due_policy.id],
+        )
 
 
 if __name__ == "__main__":
