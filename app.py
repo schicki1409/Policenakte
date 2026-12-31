@@ -61,8 +61,8 @@ DATABASE_URL = URL.create(
     host=os.getenv("DB_HOST", "localhost"),
     database=os.getenv("DB_NAME", "versicherungen"),
 )
-APP_VERSION = "0.1"
-APP_RELEASE_STATUS = "Beta"
+APP_VERSION = "0.2"
+APP_RELEASE_STATUS = "Stable"
 TUTORIAL_VERSION = 1
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "data/uploads"))
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
