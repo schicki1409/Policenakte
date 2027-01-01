@@ -13,13 +13,13 @@
                 {{ change.policy_name }}
               {% endif %}
             </td>
-            <td>{{ change.action }}</td>
+            <td>{{ change.action|i18n }}</td>
             <td>{{ change.actor_name }}</td>
             <td>
               {% if change.changes %}
                 <ul class="change-details">
                   {% for label, values in change.changes.items() %}
-                    <li><strong>{{ label }}:</strong> {{ values.alt }} → {{ values.neu }}</li>
+                    <li><strong>{{ label|i18n }}:</strong> {{ values.alt }} → {{ values.neu }}</li>
                   {% endfor %}
                 </ul>
               {% else %}–{% endif %}

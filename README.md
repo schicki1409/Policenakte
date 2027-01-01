@@ -2,7 +2,7 @@
 
 Ein lokal selbst gehosteter Prototyp für die persönliche Verwaltung von Versicherungsverträgen, Beiträgen, Unterlagen und Kündigungsfristen.
 
-**Stable · Version 0.2**
+**Stable · Version 0.3**
 Die App-Version wird in `app.py` gepflegt und im Footer sowie in den FastAPI-Metadaten ausgegeben.
 
 ## Screenshots
@@ -43,6 +43,7 @@ Die App-Version wird in `app.py` gepflegt und im Footer sowie in den FastAPI-Met
 - Administrator-Aktionen werden protokolliert; Konten werden deaktiviert statt gelöscht, damit zugehörige Policen erhalten bleiben
 - Pflichtangabe eines Klarnamens bei der Registrierung; Name später im Profil änderbar
 - Persönliche Darstellungseinstellung: Hell, Dunkel oder Systemeinstellung
+- DE/EN-Sprachumschalter mit lokaler, vordefinierter Übersetzung der Oberfläche und Browser-Meldungen; die Auswahl wird pro Benutzerkonto gespeichert
 - E-Mail-Verifizierung nach Registrierung
 - Login/Logout mit Session-Management
 - Passwort-Zurücksetzen per E-Mail
@@ -139,6 +140,12 @@ Stoppen: `docker compose down`. Das löscht Container, aber nicht die Daten-Volu
 ## Tutorial und neue Funktionen
 
 Das Tutorial wird pro Benutzer über `users.tutorial_version` gespeichert und nach der ersten Anmeldung angezeigt. Bei neuen Funktionen `TUTORIAL_VERSION` in `app.py` erhöhen und die neuen Schritte in `TUTORIAL_STEPS` mit der passenden Version ergänzen. Benutzer sehen dann nur die Schritte, die seit ihrer letzten Tutorial-Version neu sind.
+
+## Sprache / Language
+
+Die Oberfläche kann über den DE/EN-Umschalter in der Kopfzeile zwischen Deutsch und Englisch gewechselt werden. Die Übersetzungen sind lokal und vordefiniert; es wird kein externer Übersetzungsdienst verwendet. Die Einstellung wird in der Session und im Benutzerkonto gespeichert. Interne Formularwerte, URLs, Dokumenttypen und Kategorien bleiben dabei unverändert.
+
+The interface can be switched between German and English using the DE/EN selector in the header. Translations are predefined locally and do not use an external translation service. The preference is stored in the session and user account; internal form values, URLs, document types and category identifiers remain unchanged.
 
 ## Entwicklung und Tests
 

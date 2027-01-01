@@ -54,6 +54,8 @@ import pypdfium2 as pdfium
 import pytesseract
 from PIL import Image, ImageOps
 
+from translations import protect_dynamic, translate_dynamic, translate_html, translate_text, translation_context
+
 DATABASE_URL = URL.create(
     "postgresql+psycopg",
     username=os.getenv("DB_USER", "versicherungen"),
@@ -61,9 +63,9 @@ DATABASE_URL = URL.create(
     host=os.getenv("DB_HOST", "localhost"),
     database=os.getenv("DB_NAME", "versicherungen"),
 )
-APP_VERSION = "0.2"
+APP_VERSION = "0.3"
 APP_RELEASE_STATUS = "Stable"
-TUTORIAL_VERSION = 1
+TUTORIAL_VERSION = 2
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "data/uploads"))
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_OCR_PAGES = 20
@@ -204,6 +206,13 @@ TUTORIAL_STEPS = (
         "link": "/policies",
         "link_label": "Policenliste öffnen",
     },
+    {
+        "version": 2,
+        "title": "Sprache umschalten",
+        "text": "Wähle in der Kopfzeile Deutsch oder Englisch. Die Einstellung wird pro Benutzerkonto gespeichert.",
+        "link": "/",
+        "link_label": "Dashboard",
+    },
 )
 POLICY_CATEGORY_MARKERS = (
     ("Hundehaftpflichtversicherung", ("hundehaftpflicht",)),
@@ -293,6 +302,7 @@ class User(Base):
     username: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)
     full_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     theme: Mapped[str] = mapped_column(String(10), default="light", server_default="light")
+    language: Mapped[str] = mapped_column(String(10), default="de", server_default="de")
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20), default="user")  # "admin" or "user"
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -737,12 +747,14 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         "/admin",
         "/settings",
         "/settings/password",
+        "/language",
     } and not request.url.path.startswith("/admin/"):
         raise HTTPException(
             status_code=403,
             detail="Administratorkonten haben keinen Zugriff auf die Versicherungsfunktionen.",
         )
-    
+
+    request.session["language"] = user.language if user.language in {"de", "en"} else "de"
     return user
 
 
@@ -768,7 +780,8 @@ def optional_user(request: Request, db: Session = Depends(get_db)) -> User | Non
     ):
         request.session.clear()
         return None
-    
+
+    request.session["language"] = user.language if user.language in {"de", "en"} else "de"
     return user
 
 
@@ -1137,6 +1150,7 @@ def should_redirect_to_login(request: Request) -> bool:
         "/verify-email",
         "/forgot-password",
         "/reset-password",
+        "/language",
     }
     is_static = path == "/static" or path.startswith("/static/")
     is_browser_navigation = request.method in {"GET", "HEAD"} and "text/html" in request.headers.get("accept", "")
@@ -1979,11 +1993,13 @@ def group_documents_by_document_date(
 app = FastAPI(title="Policenakte", version=APP_VERSION)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
+templates.env.finalize = protect_dynamic
 templates.env.globals.update(
     app_version=APP_VERSION,
     app_release_status=APP_RELEASE_STATUS,
 )
 templates.env.filters["eur"] = euro
+templates.env.filters["i18n"] = translate_dynamic
 templates.env.filters["annual_cost"] = annual_cost
 templates.env.filters["date_de"] = lambda value: value.strftime("%d.%m.%Y") if value else "–"
 templates.env.filters["cancel_by"] = cancellation_date
@@ -1997,6 +2013,7 @@ async def add_security_headers(request: Request, call_next):
         "/settings",
         "/settings/password",
         "/logout",
+        "/language",
     } and not request.url.path.startswith("/static/"):
         response = RedirectResponse("/settings?password_required=1", status_code=303)
     elif request.session.get("user_role") == "admin" and request.url.path not in {
@@ -2004,10 +2021,32 @@ async def add_security_headers(request: Request, call_next):
         "/settings",
         "/settings/password",
         "/logout",
+        "/language",
     } and not request.url.path.startswith(("/admin/", "/static/")):
         response = RedirectResponse("/admin", status_code=303)
     else:
-        response = await call_next(request)
+        with translation_context(request.session.get("language") == "en"):
+            response = await call_next(request)
+    if (
+        request.session.get("language") == "en"
+        and "text/html" in response.headers.get("content-type", "")
+        and hasattr(response, "body")
+    ):
+        response.body = translate_html(response.body.decode("utf-8")).encode("utf-8")
+        response.headers["content-length"] = str(len(response.body))
+    elif (
+        request.session.get("language") == "en"
+        and "application/json" in response.headers.get("content-type", "")
+        and hasattr(response, "body")
+    ):
+        try:
+            payload = json.loads(response.body)
+            if isinstance(payload, dict) and isinstance(payload.get("detail"), str):
+                payload["detail"] = translate_text(payload["detail"])
+                response.body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                response.headers["content-length"] = str(len(response.body))
+        except (TypeError, ValueError, UnicodeDecodeError):
+            pass
     is_preview_file = request.url.path.endswith("/file")
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "SAMEORIGIN" if is_preview_file else "DENY"
@@ -2093,6 +2132,12 @@ def initialize_storage():
             text(
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
                 "theme VARCHAR(10) NOT NULL DEFAULT 'light'"
+            )
+        )
+        connection.execute(
+            text(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+                "language VARCHAR(10) NOT NULL DEFAULT 'de'"
             )
         )
         connection.execute(
@@ -2218,6 +2263,28 @@ def verify_email(request: Request, token: str, db: Session = Depends(get_db)):
     )
 
 
+@app.post("/language")
+def set_language(
+    request: Request,
+    csrf: str = Form(...),
+    language: str = Form(...),
+    next_path: str = Form("/", alias="next"),
+    current_user: User | None = Depends(optional_user),
+    db: Session = Depends(get_db),
+):
+    """Store the UI language for the current session and user."""
+    validate_csrf(request, csrf)
+    if language not in {"de", "en"}:
+        raise HTTPException(status_code=400, detail="Ungültige Sprache.")
+    if current_user is not None:
+        current_user.language = language
+        db.commit()
+    request.session["language"] = language
+    if not next_path.startswith("/") or next_path.startswith("//"):
+        next_path = "/"
+    return RedirectResponse(next_path, status_code=303)
+
+
 @app.get("/login")
 def login_page(request: Request):
     """Show login form."""
@@ -2255,6 +2322,7 @@ def login(
     request.session["user_email"] = user.email
     request.session["user_name"] = user_display_name(user)
     request.session["user_theme"] = user.theme
+    request.session["language"] = user.language if user.language in {"de", "en"} else "de"
     request.session["user_role"] = user.role
     request.session["auth_version"] = user.auth_version
     request.session["must_change_password"] = user.must_change_password

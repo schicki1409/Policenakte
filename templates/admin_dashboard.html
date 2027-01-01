@@ -27,9 +27,9 @@
             <tr>
               <td>{{ action.created_at.strftime("%d.%m.%Y %H:%M") }}</td>
               <td>{{ action.actor_name }}</td>
-              <td>{{ action.action }}</td>
+              <td>{{ action.action|i18n }}</td>
               <td>{{ action.target_name }}{% if action.target_username %}<span class="subline">{{ action.target_username }}</span>{% endif %}</td>
-              <td>{% for label, value in action.details.items() %}<span class="subline"><strong>{{ label }}:</strong> {{ value }}</span>{% else %}–{% endfor %}</td>
+              <td>{% for label, value in action.details.items() %}<span class="subline"><strong>{{ label|i18n }}:</strong> {{ value|i18n }}</span>{% else %}–{% endfor %}</td>
             </tr>
           {% endfor %}
         </tbody>

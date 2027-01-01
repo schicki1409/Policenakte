@@ -960,7 +960,7 @@ class PolicyOwnershipTest(unittest.TestCase):
                 owner_page.body.index(b">2025</h3>"),
             )
             self.assertIn(b"Stable", owner_page.body)
-            self.assertIn(b"v0.2", owner_page.body)
+            self.assertIn(b"v0.3", owner_page.body)
             self.assertNotIn("Police löschen".encode(), recipient_page.body)
             update_policy_share(
                 policy.id,

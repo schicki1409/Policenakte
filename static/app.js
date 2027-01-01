@@ -1,3 +1,27 @@
+const JS_EN_TRANSLATIONS = {
+  "Neue Datei ausgewählt. Bitte Dokument prüfen.": "New file selected. Please review the document.",
+  "Bitte das ausgewählte Dokument zuerst prüfen.": "Please review the selected document first.",
+  "Bitte zuerst ein Dokument auswählen.": "Please select a document first.",
+  "Dokument wird lokal geprüft …": "Document is being reviewed locally …",
+  "Die Dokumentprüfung ist fehlgeschlagen.": "The document review failed.",
+  "OCR wurde nicht durchgeführt, weil das PDF mehr als 20 Seiten hat. Bitte die Angaben manuell ergänzen.": "OCR was not performed because the PDF has more than 20 pages. Please enter the details manually.",
+  "Erfolgreich ausgelesen. Bitte die vorgeschlagenen Angaben prüfen.": "Successfully read. Please review the suggested details.",
+  "Kein lesbarer Text erkannt. Du kannst die Vertragsdaten manuell eingeben.": "No readable text was recognized. You can enter the contract details manually.",
+  "Police": "Policy",
+  "Policen": "Policies",
+  "gefunden": "found",
+};
+
+const t = (message) => {
+  if (!message || document.body.dataset.language !== "en") return message;
+  return JS_EN_TRANSLATIONS[message] || message;
+};
+
+const languageSelect = document.querySelector("[data-language-select]");
+if (languageSelect) {
+  languageSelect.addEventListener("change", () => languageSelect.form.submit());
+}
+
 document.querySelectorAll("form[data-confirm]").forEach((form) => {
   form.addEventListener("submit", (event) => {
     if (!window.confirm(form.dataset.confirm)) {
@@ -31,7 +55,9 @@ if (policySearch) {
     }
 
     emptyRow.hidden = visibleCount !== 0;
-    searchStatus.textContent = `${visibleCount} ${visibleCount === 1 ? "Police" : "Policen"} gefunden`;
+    searchStatus.textContent = document.body.dataset.language === "en"
+      ? `${visibleCount} ${visibleCount === 1 ? "policy" : "policies"} found`
+      : `${visibleCount} ${visibleCount === 1 ? "Police" : "Policen"} gefunden`;
   });
 }
 
@@ -72,7 +98,7 @@ if (policyOcrButton) {
   let manualFile = null;
   const setStatus = (state, message) => {
     status.dataset.state = state;
-    statusMessage.textContent = message;
+    statusMessage.textContent = t(message);
   };
 
   fileInput.addEventListener("change", () => {

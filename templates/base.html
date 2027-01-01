@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de" data-theme="{{ request.session.get('user_theme', 'light') }}">
+<html lang="{{ request.session.get('language', 'de') }}" data-theme="{{ request.session.get('user_theme', 'light') }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="icon" type="image/svg+xml" href="/static/policenakte-logo.svg">
 </head>
-<body>
+<body data-language="{{ request.session.get('language', 'de') }}">
   <header class="topbar">
     <div class="topbar-primary">
       <a class="brand" href="/" aria-label="Policenakte">
@@ -15,6 +15,15 @@
         <span>Policenakte</span>
       </a>
       <div class="topbar-account">
+        <form class="language-switcher" method="post" action="/language">
+          <input type="hidden" name="csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="next" value="{{ request.url.path }}">
+          <select name="language" aria-label="Sprache" data-language-select>
+            <option value="de"{% if request.session.get("language", "de") == "de" %} selected{% endif %}>DE</option>
+            <option value="en"{% if request.session.get("language", "de") == "en" %} selected{% endif %}>EN</option>
+          </select>
+          <button type="submit" class="button button-muted">Speichern</button>
+        </form>
         {% if request.session.get("user_id") %}
           <span class="nav-user-name">{{ request.session.get("user_name") or request.session.get("user_email", "") }}</span>
           <form class="nav-logout" method="post" action="/logout">
@@ -47,7 +56,7 @@
   <main class="container">
     <div class="workspace-back">{% block workspace_back %}{% endblock %}</div>
     {% if request.query_params.get("error") %}
-      <p class="notice notice-error">{{ request.query_params.get("error") }}</p>
+      <p class="notice notice-error">{{ request.query_params.get("error")|i18n }}</p>
     {% endif %}
     {% block content %}{% endblock %}
   </main>
